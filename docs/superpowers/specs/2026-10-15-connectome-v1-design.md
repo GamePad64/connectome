@@ -14,6 +14,17 @@ central authority. It is the substrate the owner's applications sit on: PDS
 (personal data store), MeshVeil (mesh VPN), Librevault (file sync), personal
 agents' memory layers, and future browser clients.
 
+**Design anchor — the AI Aftermath scenario:** connectivity collapses
+(network segmented or dead), records must outlive the network. This is why
+every protocol object (announces, gossip events, successor records) is a
+self-signed, verifiable-offline record with a TTL — the record plane, not
+sessions, carries the mission; sessions are the fast path. Consequence for
+the roadmap: a **store-and-forward message mode** (session-less, episodic
+sync) and a **LoRa-class packet-radio binding** are planned post-v1
+work (§12), not afterthoughts — QUIC is the fast path, never the only path.
+Traffic masking is not a goal: the aftermath scenario has no live
+infrastructure to hide from (§7.0).
+
 One sentence: **a node is its cryptographic identity; everything else —
 addresses, relays, roles — is signed, cacheable, replaceable metadata.**
 
@@ -450,7 +461,10 @@ and endpoint processing at link speed — a relay forwards by reading one
 fixed header and copying the rest. This is what distinguishes connectome
 from "thick" mesh stacks whose layered framing pays per-hop parsing and
 padding for resistance to traffic analysis that connectome does not claim.
-The hypothesis is a test target, not an assumption (§10).
+The hypothesis is a test target, not an assumption (§10). Scope note: this
+holds for the aftermath scenario (§1), where no live infrastructure exists
+to analyze traffic; a hostile-but-live network would reopen this decision —
+deliberately out of scope.
 
 - **Hot path** (line rate, including relay forwarding, zero allocation):
   relay forwarding headers, session data frames, datagram encapsulation —
@@ -580,7 +594,11 @@ brain's wiring diagram: identity-heavy nodes, woven links).
 Multi-hop relays; ACP emulation in DHT; WebRTC binding and signaling relay
 (extension points only); TURN adapter; gossip reputation; MCU port (only
 no_std-readiness gates v1); key rotation beyond successor records; blob RPC
-service (applications build it over sessions).
+service (applications build it over sessions); **store-and-forward message
+mode and the LoRa packet-radio binding** (planned post-v1, driven by the
+aftermath scenario §1 — requires an Ed25519-only signature profile, expressible
+in the §3.0 signature-list format; layers above connectome-frame must not
+assume QUIC-only).
 
 ## 13. Risks, stated openly
 
