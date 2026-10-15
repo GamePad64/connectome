@@ -442,6 +442,16 @@ topic/publisher; reputation systems are post-v1.
 Criterion: is this parsed more than once per session, and does a relay parse
 it? Yes → binary; no → dCBOR.
 
+**The goal is performance, not traffic masking.** QUIC already provides
+encryption and integrity; connectome adds nothing for obfuscation, and
+traffic masking is explicitly not a goal (content confidentiality stays —
+see §3.3, §8.3). The design hypothesis: simple positional frames keep relay
+and endpoint processing at link speed — a relay forwards by reading one
+fixed header and copying the rest. This is what distinguishes connectome
+from "thick" mesh stacks whose layered framing pays per-hop parsing and
+padding for resistance to traffic analysis that connectome does not claim.
+The hypothesis is a test target, not an assumption (§10).
+
 - **Hot path** (line rate, including relay forwarding, zero allocation):
   relay forwarding headers, session data frames, datagram encapsulation —
   fixed-layout, positional fields.
@@ -540,6 +550,10 @@ reachable.
   finds k nearest holders server-free.
 - **no_std gate**: `cargo build -p connectome-crypto -p connectome-frame
   --no-default-features` in CI.
+- **Relay throughput benchmark**: the link-speed hypothesis (§7.0) is
+  measured, not assumed — relayed forwarding throughput vs a direct
+  connection between the same hosts; recorded per release, regressions
+  investigated before merge.
 - Wire determinism: same input → same bytes on every platform (dCBOR
   canonical form; binary framing has no platform-dependent fields).
 
