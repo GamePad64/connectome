@@ -138,10 +138,12 @@ digest = SHA-256("connectome-cryptoid-v1" ‖ len ‖ ed25519_pub ‖ len ‖ ml
 - 32-byte digest; length prefixes prevent "half-key" substitution. The
   `(registry, alg, digest)` triple is the wire form — different hash
   algorithms produce disjoint ID spaces.
-- Textual form: bech32, HRP `ctm`, payload = the wire triple
-  (1 + 1 + 32 bytes → ~65 chars total). Binary on the wire; bech32 for
-  humans, logs, invites. mDNS cannot carry 65 chars (63-byte DNS label
-  limit) — the local-link encoding is specified in §4.1.
+- Textual form: lowercase hex of the 34-byte wire triple (68 chars).
+  Binary on the wire; hex for humans, logs, invites. Hex carries no
+  checksum — a mistyped ID parses fine and fails safely later (dial to a
+  nonexistent peer), accepted deliberately for one canonical textual form.
+  mDNS cannot carry 68 chars (63-byte DNS label limit) — the local-link
+  encoding is specified in §4.1.
 - The crypto-ID is immutable in v1 (§3.5).
 
 Sizes (wire and MCU budget): public key ≈ 2 KiB (32 + 1952 B); composite
@@ -274,12 +276,13 @@ trait Discovery {
 | **DHT (Kademlia-lite)** | global, server-free | yes | **yes** |
 | ~~global gossip topic~~ | — | — | dropped: DHT replaced it |
 
-- **mDNS**: service `_connectome._udp.local.`; the bech32 form (65 chars)
-  does not fit a 63-byte DNS label, so the instance name is **base32
-  (RFC 4648, no padding) of the 34-byte wire triple** — exactly 55 chars,
-  fits; the SRV record carries the port, TXT carries cert-hash and protocol
-  version; IP comes from the source address. Discovery of the human-form ID
-  is a pure re-encode, no mapping table.
+- **mDNS**: service `_connectome._udp.local.`; the hex display form
+  (68 chars) does not fit a 63-byte DNS label, so the instance name is
+  **base32 (RFC 4648, no padding) of the same 34-byte wire triple** —
+  exactly 55 chars, fits; the SRV record carries the port, TXT carries
+  cert-hash and protocol version; IP comes from the source address. Both
+  textual forms derive from the same 34 bytes — pure re-encode, no mapping
+  table.
 - **Peer exchange**: a request over an open session: "up to N fresh
   announces; here are IDs I know" → batch of announces; signatures checked
   on cache insertion.
