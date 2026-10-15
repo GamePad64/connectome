@@ -14,17 +14,6 @@ central authority. It is the substrate the owner's applications sit on: PDS
 (personal data store), MeshVeil (mesh VPN), Librevault (file sync), personal
 agents' memory layers, and future browser clients.
 
-**Design anchor — the AI Aftermath scenario:** connectivity collapses
-(network segmented or dead), records must outlive the network. This is why
-every protocol object (announces, gossip events, successor records) is a
-self-signed, verifiable-offline record with a TTL — the record plane, not
-sessions, carries the mission; sessions are the fast path. Consequence for
-the roadmap: a **store-and-forward message mode** (session-less, episodic
-sync) and a **LoRa-class packet-radio binding** are planned post-v1
-work (§12), not afterthoughts — QUIC is the fast path, never the only path.
-Traffic masking is not a goal: the aftermath scenario has no live
-infrastructure to hide from (§7.0).
-
 One sentence: **a node is its cryptographic identity; everything else —
 addresses, relays, roles — is signed, cacheable, replaceable metadata.**
 
@@ -111,6 +100,21 @@ certs ≤14 days — no CA). WebTransport binds to the same quinn endpoint via
 `webtransport-quinn` (ALPN distinguishes paths), never `wtransport` (own
 socket). Direct browser↔browser in v1 already works *through a relay*
 (both legs PQ); future WebRTC only removes the relay from the data path.
+
+**Reticulum (future integration point).** [Reticulum](https://reticulum.network)
+is a cryptographic networking stack for challenged links (LoRa, packet
+radio, serial) — the concrete path to the "LoRA" L2 of IDEA.md. The
+integration shape is bounded by physics: QUIC does not run over LoRa-rate
+links, so this is **not** a QUIC-over-Reticulum binding. Two realistic
+forms, both post-v1 extension points: (a) a **transport binding** for
+cold-path traffic only — connectome dCBOR messages (gossip events,
+announces, successor records) carried over Reticulum Links, no hot-path
+framing; (b) **gateway nodes** bridging a Reticulum island to a connectome
+mesh, the gateway being a normal connectome relay. Crypto is compatible in
+principle (Ed25519 exists in both; Reticulum has no ML-DSA today, so
+PQ-hybrid binding over Reticulum links is a future Reticulum-side matter).
+No v1 design impact beyond keeping transports pluggable — which the trait
+layout already requires.
 
 ## 3. Identity and cryptography
 
@@ -461,10 +465,7 @@ and endpoint processing at link speed — a relay forwards by reading one
 fixed header and copying the rest. This is what distinguishes connectome
 from "thick" mesh stacks whose layered framing pays per-hop parsing and
 padding for resistance to traffic analysis that connectome does not claim.
-The hypothesis is a test target, not an assumption (§10). Scope note: this
-holds for the aftermath scenario (§1), where no live infrastructure exists
-to analyze traffic; a hostile-but-live network would reopen this decision —
-deliberately out of scope.
+The hypothesis is a test target, not an assumption (§10).
 
 - **Hot path** (line rate, including relay forwarding, zero allocation):
   relay forwarding headers, session data frames, datagram encapsulation —
@@ -592,13 +593,10 @@ brain's wiring diagram: identity-heavy nodes, woven links).
 ## 12. Out of scope for v1 (single list)
 
 Multi-hop relays; ACP emulation in DHT; WebRTC binding and signaling relay
-(extension points only); TURN adapter; gossip reputation; MCU port (only
-no_std-readiness gates v1); key rotation beyond successor records; blob RPC
-service (applications build it over sessions); **store-and-forward message
-mode and the LoRa packet-radio binding** (planned post-v1, driven by the
-aftermath scenario §1 — requires an Ed25519-only signature profile, expressible
-in the §3.0 signature-list format; layers above connectome-frame must not
-assume QUIC-only).
+(extension points only); TURN adapter; Reticulum binding/gateway (§2,
+extension point); gossip reputation; MCU port (only no_std-readiness gates
+v1); key rotation beyond successor records; blob RPC service (applications
+build it over sessions).
 
 ## 13. Risks, stated openly
 
