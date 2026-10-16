@@ -21,7 +21,7 @@
 - `[profile.dev.package."*"] opt-level = 3` (composite signing is ~28 ms unoptimised; pds precedent).
 - Domain strings verbatim: `connectome-cryptoid-v1`, ALPN `connectome/1`.
 - v1 profile citations (from crypto-id-map, verified 2026-09): SHA-256 = COSE `-16`, SHA-512 = COSE `-44`, Ed25519 = COSE `-19`, ML-DSA-65 = COSE `-49`.
-- Sizes: Ed25519 pk 32 / sig 64; ML-DSA-65 pk 1952 / sig 3309; SK (expanded) 2560.
+- Sizes: Ed25519 pk 32 / sig 64; ML-DSA-65 pk 1952 / sig 3309; storage form: ed_seed 32 + mldsa_seed 32 (seed-form ruling 2026-10-17 — the earlier "expanded SK 2560" was a wrong-table-row error, that is ML-DSA-44; ml-dsa 0.1.1's only validated full-key ctor is `SigningKey::from_seed(&[u8;32])`).
 - All code, comments, and commit messages in English.
 - Tests ≥ code (pds ratio rule).
 
@@ -528,12 +528,12 @@ git commit -m "crypto: algorithm citations and HashCite with profile-strict deco
   - `const ED25519_COSE: i64 = -19; const MLDSA65_COSE: i64 = -49;`
   - `const ED_PK: usize = 32; const MLDSA_PK: usize = 1952; const ED_SIG: usize = 64; const MLDSA_SIG: usize = 3309;`
   - `struct CompositePublicKey { ed: [u8; 32], mldsa: [u8; 1952] }`
-  - `struct CompositeSecretKey { /* opaque; ed25519-dalek SigningKey + ml-dsa SigningKey */ }` with `from_parts(ed_seed: &[u8; 32], mldsa_sk_bytes: &[u8; 2560]) -> Result<Self, CryptoKeyError>`, `public(&self) -> CompositePublicKey`
+  - `struct CompositeSecretKey { /* opaque; ed25519-dalek SigningKey + ml-dsa SigningKey */ }` with `from_parts(ed_seed: &[u8; 32], mldsa_seed: &[u8; 32]) -> Result<Self, CryptoKeyError>`, `public(&self) -> CompositePublicKey` — **storage form is the 32-byte ML-DSA seed** (controller ruling 2026-10-17: ml-dsa 0.1.1 has no non-deprecated expanded-key constructor; 2560 was a wrong-table-row error — that size is ML-DSA-44's).
   - `enum CryptoKeyError { BadKeyMaterial }`
   - `struct SignatureList` with `encode(&self, out: &mut [u8]) -> Result<usize, CodecError>`, `decode(buf: &[u8]) -> Result<(Self, usize), CodecError>`, `entries(&self) -> &[(AlgCite, [u8; 4096], u16)]`
   - `CompositeSecretKey::sign(&self, msg: &[u8]) -> SignatureList` — both halves over the same bytes, list order: Ed25519 first, ML-DSA second.
   - `verify_list(msg: &[u8], list: &SignatureList, pk: &CompositePublicKey) -> bool` — true iff every entry verifies against `pk`; any extra/missing/unknown entry ⇒ false.
-  - `pub fn generate_keypair(rng: &mut impl rand_core::CryptoRngCore) -> (CompositeSecretKey, [u8; 2560])` — fresh key + expanded ML-DSA bytes for the seed file (consumed by Task 5).
+  - `pub fn generate_keypair(rng: &mut impl rand_core::CryptoRng) -> (CompositeSecretKey, [u8; 32])` — fresh key + ML-DSA **seed** bytes for the seed file (consumed by Task 5; seed-form ruling 2026-10-17).
   - `pub(crate) fn ed_seed(&self) -> [u8; 32]` — Ed25519 seed for seed-file writing (consumed by Task 5; `pub(crate)` so the file format stays the only public surface).
   - Wire: `u8 count ‖ per entry: registry byte ‖ zigzag(int) ‖ u16 len BE ‖ sig bytes`. Decode accepts only `{-19, -49}`, count ≤ 4, sig len ≤ 4096.
 
@@ -547,15 +547,15 @@ use connectome_crypto::signature::{
 };
 
 fn key_from_fixed_seed() -> CompositeSecretKey {
-    // Deterministic for the Ed25519 half; ML-DSA half is expanded-key bytes
-    // captured in the regression vector file (Step 6).
+    // Deterministic for the Ed25519 half; ML-DSA half is its 32-byte seed
+    // captured in the regression vector file (Step 6; seed-form ruling).
     let mut ed_seed = [0u8; 32];
     ed_seed[..].copy_from_slice(&[0x42; 32]);
-    let mldsa_sk: [u8; 2560] = std::fs::read("tests/vectors/mldsa_sk.bin")
+    let mldsa_seed: [u8; 32] = std::fs::read("tests/vectors/mldsa_sk.bin")
         .expect("run capture step first (see tests/vectors/README)")
         .try_into()
-        .expect("captured ML-DSA-65 expanded key is 2560 bytes");
-    CompositeSecretKey::from_parts(&ed_seed, &mldsa_sk).unwrap()
+        .expect("captured ML-DSA-65 seed is 32 bytes");
+    CompositeSecretKey::from_parts(&ed_seed, &mldsa_seed).unwrap()
 }
 
 #[test]
@@ -665,7 +665,7 @@ pub const ED_PK: usize = 32;
 pub const MLDSA_PK: usize = 1952;
 pub const ED_SIG: usize = 64;
 pub const MLDSA_SIG: usize = 3309;
-pub const MLDSA_SK: usize = 2560;
+pub const MLDSA_SEED: usize = 32; // storage form (seed-form ruling 2026-10-17)
 pub const MAX_SIG: usize = 4096;
 pub const MAX_ENTRIES: usize = 4;
 
@@ -771,17 +771,16 @@ impl core::fmt::Debug for CompositeSecretKey {
 }
 
 impl CompositeSecretKey {
-    /// Ed25519 from its 32-byte seed; ML-DSA-65 from its 2560-byte expanded
-    /// secret key (`SigningKey::to_bytes()` form). Zeroizes parsed copies.
-    pub fn from_parts(ed_seed: &[u8; 32], mldsa_sk: &[u8; MLDSA_SK]) -> Result<Self, CryptoKeyError> {
+    /// Ed25519 from its 32-byte seed; ML-DSA-65 from its 32-byte seed via
+    /// `SigningKey::<MlDsa65>::from_seed` — the only validated full-key
+    /// constructor in ml-dsa 0.1.1 (seed-form ruling 2026-10-17). Zeroizes
+    /// parsed copies.
+    pub fn from_parts(ed_seed: &[u8; 32], mldsa_seed: &[u8; 32]) -> Result<Self, CryptoKeyError> {
         let ed = ed25519_dalek::SigningKey::from_bytes(ed_seed);
-        let mut sk_copy = *mldsa_sk;
-        // Expanded-bytes constructor per the binding note below; the seed
-        // file (Task 5) stores exactly this `to_bytes()` form.
-        let mldsa = MlSigningKey::<MlDSA65>::from_bytes(&sk_copy)
-            .map_err(|_| CryptoKeyError::BadKeyMaterial);
-        sk_copy.zeroize();
-        Ok(Self { ed, mldsa: mldsa? })
+        let mut seed_copy = *mldsa_seed;
+        let mldsa = MlSigningKey::<MlDSA65>::from_seed(&seed_copy);
+        seed_copy.zeroize();
+        Ok(Self { ed, mldsa })
     }
 
     /// The Ed25519 seed, for seed-file writing only (pub(crate) on purpose:
@@ -791,7 +790,7 @@ impl CompositeSecretKey {
     }
 ```
 
-**Note to implementer (binding, not optional):** `ml-dsa` 0.1 exposes key generation via `MlDSA65::key_gen(&mut rng)` and expanded forms via `SigningKey::to_bytes() -> [u8; 2560]` / `SigningKey::from_bytes(&[u8; 2560])`. If the exact names differ in the published 0.1 docs, use the expanded-bytes path and keep this plan's sizes — the *wire contract* is the 2560-byte expanded key, not the constructor name. Resolve within this task; do not defer.
+**Note to implementer (binding, replaced by the seed-form ruling 2026-10-17):** the earlier expanded-key contract (`to_bytes() -> [u8; 2560]` / `from_bytes`) does not exist in ml-dsa 0.1.1 for ML-DSA-65 — 2560 is ML-DSA-44's expanded size; 65's expanded path is deprecated and panic-capable. The storage form is the 32-byte ML-DSA seed via `from_seed`/`to_seed`. The *wire contract* (pk 32/1952, sig 64/3309, COSE -19/-49) is unchanged. Key generation uses the `Generate` trait: `SigningKey::<MlDsa65>::generate_from_rng(&mut impl rand_core::CryptoRng)` (rand_core 0.10 has no `CryptoRngCore`; getrandom 0.4 `SysRng` is a `TryCryptoRng` — wrap with `rand_core::UnwrapErr(SysRng)` where an infallible RNG is required, e.g. the capture example).
 
 Continue:
 
@@ -843,24 +842,24 @@ pub fn verify_list(msg: &[u8], list: &SignatureList, pk: &CompositePublicKey) ->
 }
 ```
 
-(Implementer notes on ml-dsa 0.1 API names: `verify_with_context` may be plain `verify(msg, &sig)` in the published version; `MlDSA65::key_gen`/`SigningKey::from_bytes`/`encode` are the expected shapes. **The wire contract is the byte sizes and the both-halves property, not the constructor names** — resolve API-name mismatches inside this task against the published docs, never by changing sizes or properties.)
+(Implementer notes on ml-dsa 0.1.1 API names, per the seed-form ruling: `verify_with_context(&[u8], &[u8], &Signature) -> bool`; `Signature::decode(&[u8; 3309]) -> Option<Signature>`; generation via the `Generate` trait — `SigningKey::<MlDsa65>::generate_from_rng(&mut impl rand_core::CryptoRng)`. **The wire contract is the byte sizes and the both-halves property, not the constructor names** — resolve API-name mismatches inside this task against the published docs, never by changing sizes or properties.)
 
 Also append the two Task-5-consumed constructors to the same `impl`:
 
 ```rust
     /// Fresh composite key for seed-file creation: returns the key and the
-    /// expanded ML-DSA bytes the file stores.
-    pub fn generate_keypair(rng: &mut impl rand_core::CryptoRngCore) -> (Self, [u8; MLDSA_SK]) {
-        let (mldsa_sk, _pk_unused) = MlDSA65::key_gen(rng);
-        let sk_bytes = mldsa_sk.to_bytes();
+    /// ML-DSA seed bytes the file stores (seed-form ruling 2026-10-17).
+    pub fn generate_keypair(rng: &mut impl rand_core::CryptoRng) -> (Self, [u8; MLDSA_SEED]) {
+        let mldsa = MlSigningKey::<MlDSA65>::generate_from_rng(rng);
+        let mldsa_seed = mldsa.to_seed();
         let mut ed_seed = [0u8; 32];
         rand_core::RngCore::fill_bytes(rng, &mut ed_seed);
         let ed = ed25519_dalek::SigningKey::from_bytes(&ed_seed);
-        (Self { ed, mldsa: mldsa_sk }, sk_bytes)
+        (Self { ed, mldsa }, mldsa_seed)
     }
 ```
 
-(The `ed_seed` accessor is in the `impl` block above; Task 5 consumes both. If ml-dsa's `key_gen` returns a different tuple shape, adapt — sizes and the expanded-bytes contract hold.)
+(The `ed_seed` accessor is in the `impl` block above; Task 5 consumes both. If the `Generate` trait import shape differs, adapt — the 32-byte seed contract holds.)
 
 - [ ] **Step 4: Run tests, fix compile, verify pass**
 
@@ -874,22 +873,22 @@ Create `crates/connectome-crypto/examples/capture_vector.rs`:
 ```rust
 //! One-shot: writes tests/vectors/mldsa_sk.bin and prints the regression
 //! block for composite-regression.md. Deterministic except for the ML-DSA
-//! keygen seed, which is why the expanded key is captured once and kept.
-use connectome_crypto::signature::CompositeSecretKey;
+//! keygen seed, which is why the seed is captured once and kept
+//! (seed-form ruling 2026-10-17: the file stores the 32-byte ML-DSA seed).
+use connectome_crypto::signature::generate_keypair;
 
 fn main() {
     let mut ed_seed = [0u8; 32];
     ed_seed.fill(0x42);
-    let mut rng = getrandom::SysRng; // dev-dependency: getrandom 0.4 sys_rng
-    let mldsa = ml_dsa::MlDSA65::key_gen(&mut rng).0; // crate access via a
-    // `keygen` helper exposed from connectome-crypto (see note below).
-    let sk_bytes = mldsa.to_bytes();
+    let mut rng = rand_core::UnwrapErr(getrandom::SysRng); // SysRng is TryCryptoRng; UnwrapErr makes it CryptoRng
+    let (sk, mldsa_seed) = generate_keypair(&mut rng);
     std::fs::create_dir_all("tests/vectors").unwrap();
-    std::fs::write("tests/vectors/mldsa_sk.bin", sk_bytes).unwrap();
-    let sk = CompositeSecretKey::from_parts(&ed_seed, &sk_bytes).unwrap();
+    std::fs::write("tests/vectors/mldsa_sk.bin", mldsa_seed).unwrap();
+    std::fs::write("tests/vectors/ed_pk_hex.txt", format!("{}\n", hex(&sk.public().ed))).unwrap();
     let list = sk.sign(b"connectome vector 1");
     let mut buf = [0u8; 16384];
     let n = list.encode(&mut buf).unwrap();
+    std::fs::write("tests/vectors/sig_list_hex.txt", format!("{}\n", hex(&buf[..n]))).unwrap();
     println!("ed_pk_hex      = {}", hex(&sk.public().ed));
     println!("mldsa_pk_hex   = {}", hex(&sk.public().mldsa));
     println!("msg            = \"connectome vector 1\"");
@@ -901,7 +900,7 @@ fn hex(b: &[u8]) -> String {
 }
 ```
 
-Expose from `signature.rs` a tiny `#[cfg(feature = "std")] pub fn generate_keypair(rng: &mut impl rand_core::CryptoRngCore) -> (CompositeSecretKey, [u8; MLDSA_SK])` that runs `MlDSA65::key_gen(rng)` and returns the expanded bytes too — the seed file (Task 5) needs exactly this; write it now, use it in the example. Run:
+(`generate_keypair` lives in `signature.rs` per the impl block above — the seed file (Task 5) needs exactly it; write it now, use it in the example. The example needs `getrandom` and `data-encoding` accessible: they are workspace deps; add them to the crate's dev-dependencies if not already there — examples build against dev-deps.) Run:
 
 ```
 cargo run -p connectome-crypto --example capture_vector
@@ -973,8 +972,8 @@ use connectome_crypto::signature::CompositeSecretKey;
 
 fn fixed_key() -> CompositeSecretKey {
     let mut ed_seed = [0x42u8; 32];
-    let mldsa_sk: [u8; 2560] = std::fs::read("tests/vectors/mldsa_sk.bin").unwrap().try_into().unwrap();
-    CompositeSecretKey::from_parts(&ed_seed, &mldsa_sk).unwrap()
+    let mldsa_seed: [u8; 32] = std::fs::read("tests/vectors/mldsa_sk.bin").unwrap().try_into().unwrap();
+    CompositeSecretKey::from_parts(&ed_seed, &mldsa_seed).unwrap()
 }
 
 #[test]
@@ -1108,8 +1107,8 @@ git commit -m "crypto: crypto-ID derivation, hex display form, mDNS base32 form"
 - Consumes: `CompositeSecretKey::from_parts`, new `generate_keypair` (Task 3, Step 5 note).
 - Produces:
   - `pub const MAGIC: &[u8; 8] = b"CTMSEED1";` — magic+version in one, "1" is the format version.
-  - `pub const FILE_BYTES: usize = 8 + 32 + 2560; // 2600`
-  - `pub fn generate_at(path: &std::path::Path) -> std::io::Result<CompositeSecretKey>` — creates 0600 (unix) via `OpenOptionsExt::mode(0o600)`, writes magic ‖ ed_seed ‖ mldsa_sk_expanded.
+  - `pub const FILE_BYTES: usize = 8 + 32 + 32; // 72` — **ed_seed(32) + mldsa_seed(32)** (seed-form ruling 2026-10-17).
+  - `pub fn generate_at(path: &std::path::Path) -> std::io::Result<CompositeSecretKey>` — creates 0600 (unix) via `OpenOptionsExt::mode(0o600)`, writes magic ‖ ed_seed ‖ mldsa_seed.
   - `pub fn load_from(path: &std::path::Path) -> std::io::Result<CompositeSecretKey>` — refuses wrong magic (`io::ErrorKind::InvalidData`), wrong size, and — on unix — wrong perms (any group/other bits set ⇒ `PermissionDenied` with a message; Review Focus 5).
 
 - [ ] **Step 1: Write failing tests**
@@ -1165,25 +1164,26 @@ Run: `cargo test -p connectome-crypto --test seedfile` → FAIL (module missing)
 
 ```rust
 //! The seed file: one composite key on disk, 0600, nothing else secret
-//! anywhere (spec §6.2). Format: MAGIC(8) ‖ ed_seed(32) ‖ mldsa_sk(2560).
+//! anywhere (spec §6.2). Format: MAGIC(8) ‖ ed_seed(32) ‖ mldsa_seed(32)
+//! — 72 bytes total (seed-form ruling 2026-10-17).
 
-use crate::signature::{generate_keypair, CompositeSecretKey, MLDSA_SK};
-use rand_core::CryptoRngCore;
+use crate::signature::{generate_keypair, CompositeSecretKey, MLDSA_SEED};
+use rand_core::CryptoRng;
 use std::io::Write;
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"CTMSEED1";
 pub const ED_SEED: usize = 32;
-pub const FILE_BYTES: usize = 8 + ED_SEED + MLDSA_SK;
+pub const FILE_BYTES: usize = 8 + ED_SEED + MLDSA_SEED; // 72
 
 pub fn generate_at(path: &Path) -> std::io::Result<CompositeSecretKey> {
-    let mut rng = rand_core::OsRng; // std feature: rand_core OsRng via getrandom
-    let (sk, mldsa_sk) = generate_keypair(&mut rng);
-    let mut ed_seed = sk_ed_seed(&sk);
+    let mut rng = rand_core::UnwrapErr(getrandom::SysRng); // std feature; getrandom is a gated dep
+    let (sk, mldsa_seed) = generate_keypair(&mut rng);
+    let mut ed_seed = sk.ed_seed();
     let mut buf = [0u8; FILE_BYTES];
     buf[..8].copy_from_slice(MAGIC);
     buf[8..8 + ED_SEED].copy_from_slice(&ed_seed);
-    buf[8 + ED_SEED..].copy_from_slice(&mldsa_sk);
+    buf[8 + ED_SEED..].copy_from_slice(&mldsa_seed);
     ed_seed.zeroize();
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
     f.write_all(&buf)?;
@@ -1192,7 +1192,7 @@ pub fn generate_at(path: &Path) -> std::io::Result<CompositeSecretKey> {
 }
 ```
 
-(`sk_ed_seed` needs the ed seed back out of `CompositeSecretKey` — extend Task 3's type with `pub(crate) fn ed_seed(&self) -> [u8; 32]` via `SigningKey::to_bytes()` which *is* the seed in dalek 3; keep it `pub(crate)` so the file format stays the only public surface.)
+(`ed_seed` accessor already exists from Task 3, `pub(crate)` on purpose: the file format stays the only public key-material surface. `getrandom` must be a gated dependency of the crate — `[dependencies.getrandom] workspace = true, optional = true` with `std = ["dep:getrandom"]` — not a dev-dependency: `generate_at` is product code.)
 
 ```rust
 pub fn load_from(path: &Path) -> std::io::Result<CompositeSecretKey> {
@@ -1216,17 +1216,17 @@ pub fn load_from(path: &Path) -> std::io::Result<CompositeSecretKey> {
     }
     let mut ed_seed = [0u8; ED_SEED];
     ed_seed.copy_from_slice(&buf[8..8 + ED_SEED]);
-    let mut mldsa_sk = [0u8; MLDSA_SK];
-    mldsa_sk.copy_from_slice(&buf[8 + ED_SEED..]);
-    let sk = CompositeSecretKey::from_parts(&ed_seed, &mldsa_sk)
+    let mut mldsa_seed = [0u8; MLDSA_SEED];
+    mldsa_seed.copy_from_slice(&buf[8 + ED_SEED..]);
+    let sk = CompositeSecretKey::from_parts(&ed_seed, &mldsa_seed)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{e:?}")))?;
     ed_seed.zeroize();
-    mldsa_sk.zeroize();
+    mldsa_seed.zeroize();
     Ok(sk)
 }
 ```
 
-`rand_core::OsRng` requires the `getrandom` feature of rand_core 0.10 — add `features = ["os_platform"]`/`"getrandom"` per rand_core 0.10 docs; if OsRng lives in `getrandom::SysRng` (0.4), use that directly: `let mut rng = getrandom::SysRng;` and make `getrandom` a real dependency (move it from dev-dependencies; it is `no_std`-compatible behind its own feature flags — gate with `std`). Resolve inside this task; the property is "no hand-rolled entropy".
+RNG policy (resolved by the seed-form ruling): `rand_core::UnwrapErr(getrandom::SysRng)` — no hand-rolled entropy, no `OsRng` feature archaeology.
 
 Run: `cargo test -p connectome-crypto` → all PASS. Note: `generate_at` uses `create_new` — running the test twice in the same dir is safe (fresh temp dir per test via pid).
 
