@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/connectome-crypto"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.99"
+
+[workspace.dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize", "rand_core", "fast"] }
+ml-dsa = "0.1"
+signature = "3"
+sha2 = "0.11"
+rand_core = "0.10"
+data-encoding = { version = "2", default-features = false }
+zeroize = { version = "1", features = ["derive"] }
+proptest = "1"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+
+[profile.dev.package."*"]
+opt-level = 3

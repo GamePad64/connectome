@@ -1,0 +1,24 @@
+[package]
+name = "connectome-crypto"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["alloc", "std"]
+alloc = []
+std = ["alloc"]
+
+[dependencies]
+ed25519-dalek.workspace = true
+ml-dsa.workspace = true
+signature.workspace = true
+sha2.workspace = true
+rand_core.workspace = true
+data-encoding.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+getrandom.workspace = true
