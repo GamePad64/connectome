@@ -10,4 +10,5 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+pub mod hashcite;
 pub mod registry;
