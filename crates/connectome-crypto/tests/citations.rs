@@ -26,7 +26,10 @@ fn sha512_cite_roundtrips_66_bytes() {
 fn unknown_registry_is_hard_error() {
     // 0xFF is not a registry tag; decode must not skip, must not guess.
     let mut buf = [0xFF, 0x1F];
-    assert_eq!(HashCite::decode(&buf), Err(CodecError::UnknownRegistry(0xFF)));
+    assert_eq!(
+        HashCite::decode(&buf),
+        Err(CodecError::UnknownRegistry(0xFF))
+    );
     let _ = &mut buf; // silence unused-assign lint on some toolchains
 }
 
@@ -35,7 +38,10 @@ fn unknown_hash_algorithm_is_hard_error() {
     // BLAKE2b-256 exists in Named Information as a name string only — it is
     // not in the v1 profile, so citing it must fail loudly (spec §3.0).
     let buf = [0x01, 0x05]; // COSE alg value 5-ish: not in profile table
-    assert!(matches!(HashCite::decode(&buf), Err(CodecError::UnknownAlgorithm(1, _))));
+    assert!(matches!(
+        HashCite::decode(&buf),
+        Err(CodecError::UnknownAlgorithm(1, _))
+    ));
 }
 
 #[test]
@@ -44,6 +50,9 @@ fn truncated_input_is_error_not_panic() {
     let mut buf = [0u8; 128];
     let n = original.encode(&mut buf).unwrap();
     for cut in 0..n {
-        assert!(HashCite::decode(&buf[..cut]).is_err(), "cut at {cut} accepted");
+        assert!(
+            HashCite::decode(&buf[..cut]).is_err(),
+            "cut at {cut} accepted"
+        );
     }
 }

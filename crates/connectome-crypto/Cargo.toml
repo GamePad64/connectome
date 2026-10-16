@@ -22,3 +22,4 @@ zeroize.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 getrandom.workspace = true
+data-encoding = { workspace = true, features = ["alloc"] }

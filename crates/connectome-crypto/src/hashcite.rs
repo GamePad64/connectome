@@ -3,7 +3,9 @@
 //! Different hash algorithms produce disjoint ID spaces — the citation is
 //! part of the identity, not metadata about it (spec §3.1).
 
-use crate::registry::{get_leb128, put_leb128, unzigzag, zigzag, AlgCite, CodecError, CiteValue, RegistryTag};
+use crate::registry::{
+    AlgCite, CiteValue, CodecError, RegistryTag, get_leb128, put_leb128, unzigzag, zigzag,
+};
 
 /// COSE -16, rfc (crypto-id-map hash.csv).
 pub const SHA256_COSE: i64 = -16;
@@ -17,7 +19,10 @@ const MAX_DIGEST: usize = 64;
 const PROFILE_HASHES: &[(i64, usize)] = &[(SHA256_COSE, 32), (SHA512_COSE, 64)];
 
 fn profile_len(cose: i64) -> Option<usize> {
-    PROFILE_HASHES.iter().find(|(v, _)| *v == cose).map(|(_, l)| *l)
+    PROFILE_HASHES
+        .iter()
+        .find(|(v, _)| *v == cose)
+        .map(|(_, l)| *l)
 }
 
 /// A cited digest. `digest[..len]` is the value; the rest is untouched.
@@ -30,13 +35,27 @@ pub struct HashCite {
 
 impl HashCite {
     pub fn new_sha256(digest: &[u8; 32]) -> Self {
-        let mut out = Self { alg: AlgCite { registry: RegistryTag::CoseAlg, value: CiteValue::Int(SHA256_COSE) }, digest: [0; MAX_DIGEST], len: 32 };
+        let mut out = Self {
+            alg: AlgCite {
+                registry: RegistryTag::CoseAlg,
+                value: CiteValue::Int(SHA256_COSE),
+            },
+            digest: [0; MAX_DIGEST],
+            len: 32,
+        };
         out.digest[..32].copy_from_slice(digest);
         out
     }
 
     pub fn new_sha512(digest: &[u8; 64]) -> Self {
-        let mut out = Self { alg: AlgCite { registry: RegistryTag::CoseAlg, value: CiteValue::Int(SHA512_COSE) }, digest: [0; MAX_DIGEST], len: 64 };
+        let mut out = Self {
+            alg: AlgCite {
+                registry: RegistryTag::CoseAlg,
+                value: CiteValue::Int(SHA512_COSE),
+            },
+            digest: [0; MAX_DIGEST],
+            len: 64,
+        };
         out.digest.copy_from_slice(digest);
         out
     }
@@ -52,7 +71,9 @@ impl HashCite {
         let mut pos = 1usize;
         *out.get_mut(0).ok_or(CodecError::TooLong)? = self.alg.registry as u8;
         put_leb128(zigzag(v), out, &mut pos)?;
-        let dst = out.get_mut(pos..pos + self.len as usize).ok_or(CodecError::TooLong)?;
+        let dst = out
+            .get_mut(pos..pos + self.len as usize)
+            .ok_or(CodecError::TooLong)?;
         dst.copy_from_slice(self.digest_bytes());
         pos += self.len as usize;
         Ok(pos)

@@ -12,3 +12,4 @@ extern crate alloc;
 
 pub mod hashcite;
 pub mod registry;
+pub mod signature;
