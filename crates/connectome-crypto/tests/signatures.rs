@@ -3,8 +3,7 @@ use connectome_crypto::signature::{CompositeSecretKey, SignatureList, verify_lis
 fn key_from_fixed_seed() -> CompositeSecretKey {
     // Deterministic for the Ed25519 half; ML-DSA half is its 32-byte seed
     // captured in the regression vector file (Step 6; seed-form ruling).
-    let mut ed_seed = [0u8; 32];
-    ed_seed[..].copy_from_slice(&[0x42; 32]);
+    let ed_seed = [0x42u8; 32];
     let mldsa_seed: [u8; 32] = std::fs::read("tests/vectors/mldsa_sk.bin")
         .expect("run capture step first (see tests/vectors/README)")
         .try_into()
@@ -113,7 +112,7 @@ fn verify_accepts_entries_in_either_order() {
     // Hand-encoded [ml, ed] list (the wire never canonicalizes order).
     let mut buf = [0u8; 16384];
     let n = good.encode(&mut buf).unwrap();
-    let mut reordered = buf[..n].to_vec();
+    let reordered = buf[..n].to_vec();
     let ed_len = u16::from_be_bytes([reordered[3], reordered[4]]) as usize;
     let ml_off = 5 + ed_len;
     let ml_len = u16::from_be_bytes([reordered[ml_off + 2], reordered[ml_off + 3]]) as usize;

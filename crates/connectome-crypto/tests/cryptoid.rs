@@ -2,7 +2,7 @@ use connectome_crypto::cryptoid::{crypto_id, from_base32_mdns, from_hex, to_base
 use connectome_crypto::signature::CompositeSecretKey;
 
 fn fixed_key() -> CompositeSecretKey {
-    let mut ed_seed = [0x42u8; 32];
+    let ed_seed = [0x42u8; 32];
     let mldsa_seed: [u8; 32] = std::fs::read("tests/vectors/mldsa_sk.bin").unwrap().try_into().unwrap();
     CompositeSecretKey::from_parts(&ed_seed, &mldsa_seed).unwrap()
 }
