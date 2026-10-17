@@ -73,6 +73,62 @@ fn decode_rejects_unknown_algorithm_and_oversize() {
     assert!(SignatureList::decode(&buf5).is_err());
 }
 
+#[test]
+fn decode_rejects_wrong_length_per_algorithm() {
+    // Ed entry whose u16 len is not 64: InvalidInput at decode, never
+    // forwarded (Review Focus 4 — the profile pins one length per alg).
+    let mut buf = vec![1u8, 0x01, 0x25];
+    buf.extend_from_slice(&63u16.to_be_bytes()); // len 63 ≠ ED_SIG
+    buf.extend_from_slice(&[0u8; 63]);
+    assert!(matches!(
+        SignatureList::decode(&buf),
+        Err(connectome_crypto::registry::CodecError::InvalidInput)
+    ));
+    // Same for the ML-DSA half: len 3308 ≠ 3309.
+    let mut buf_ml = vec![1u8, 0x01, 0x61];
+    buf_ml.extend_from_slice(&3308u16.to_be_bytes());
+    buf_ml.extend_from_slice(&[0u8; 3308]);
+    assert!(matches!(
+        SignatureList::decode(&buf_ml),
+        Err(connectome_crypto::registry::CodecError::InvalidInput)
+    ));
+}
+
+#[test]
+fn verify_accepts_entries_in_either_order() {
+    // Binding constraint: the profile is a SET {Ed25519, ML-DSA-65} — a
+    // list encoded [ML-DSA, Ed25519] must verify like the canonical order.
+    let sk = key_from_fixed_seed();
+    let pk = sk.public();
+    let msg = b"order test";
+    let good = sk.sign(msg);
+
+    let mut swapped = clone_list(&good);
+    swapped.entries_mut().swap(0, 1);
+    assert!(
+        verify_list(msg, &swapped, &pk),
+        "swapped halves must still verify"
+    );
+
+    // Hand-encoded [ml, ed] list (the wire never canonicalizes order).
+    let mut buf = [0u8; 16384];
+    let n = good.encode(&mut buf).unwrap();
+    let mut reordered = buf[..n].to_vec();
+    let ed_len = u16::from_be_bytes([reordered[3], reordered[4]]) as usize;
+    let ml_off = 5 + ed_len;
+    let ml_len = u16::from_be_bytes([reordered[ml_off + 2], reordered[ml_off + 3]]) as usize;
+    let mut hand = Vec::with_capacity(n);
+    hand.push(2u8);
+    hand.extend_from_slice(&reordered[ml_off..ml_off + 4 + ml_len]); // ML entry first
+    hand.extend_from_slice(&reordered[1..5 + ed_len]); // Ed entry second
+    let (list, used) = SignatureList::decode(&hand).unwrap();
+    assert_eq!(used, hand.len());
+    assert!(
+        verify_list(msg, &list, &pk),
+        "hand-encoded [ml, ed] wire order must verify"
+    );
+}
+
 // helpers the tests need; implemented in this file
 fn clone_list(list: &SignatureList) -> SignatureList {
     let mut buf = [0u8; 16384];

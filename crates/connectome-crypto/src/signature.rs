@@ -168,7 +168,7 @@ impl CompositeSecretKey {
 
     /// The Ed25519 seed, for seed-file writing only (pub(crate) on purpose:
     /// the file format is the only public key-material surface).
-    #[allow(dead_code)] // consumed by Task 5 (seed-file writing)
+    #[allow(dead_code)] // verified: warns without it — nothing in-crate calls this until Task 5
     pub(crate) fn ed_seed(&self) -> [u8; 32] {
         self.ed.to_bytes()
     }
