@@ -10,6 +10,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+pub mod cryptoid;
 pub mod hashcite;
 pub mod registry;
 pub mod signature;
