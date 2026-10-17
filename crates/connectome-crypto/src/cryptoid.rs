@@ -23,7 +23,8 @@ pub fn crypto_id(pk: &CompositePublicKey) -> HashCite {
 #[cfg(feature = "alloc")]
 fn wire_triple(id: &HashCite) -> [u8; 34] {
     let mut out = [0u8; 34];
-    id.encode(&mut out).expect("34 bytes suffice for a SHA-256 cite");
+    id.encode(&mut out)
+        .expect("34 bytes suffice for a SHA-256 cite");
     out
 }
 
