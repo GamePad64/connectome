@@ -8,7 +8,7 @@ rust-version.workspace = true
 [features]
 default = ["alloc", "std"]
 alloc = []
-std = ["alloc"]
+std = ["alloc", "dep:getrandom"]
 
 [dependencies]
 ed25519-dalek.workspace = true
@@ -18,8 +18,8 @@ sha2.workspace = true
 rand_core.workspace = true
 data-encoding.workspace = true
 zeroize.workspace = true
+getrandom = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true
-getrandom.workspace = true
 data-encoding = { workspace = true, features = ["alloc"] }

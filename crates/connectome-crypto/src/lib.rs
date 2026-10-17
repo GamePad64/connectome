@@ -9,8 +9,13 @@
 #![no_std]
 #[cfg(feature = "alloc")]
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 pub mod cryptoid;
 pub mod hashcite;
 pub mod registry;
 pub mod signature;
+
+#[cfg(feature = "std")]
+pub mod seedfile;
