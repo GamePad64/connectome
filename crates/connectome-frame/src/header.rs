@@ -16,7 +16,9 @@ impl FrameHeader {
     /// Encodes into `out`; returns bytes written (always
     /// [`FRAME_HEADER_BYTES`] on success).
     pub fn encode(&self, out: &mut [u8]) -> Result<usize, WireError> {
-        let out = out.get_mut(..FRAME_HEADER_BYTES).ok_or(WireError::TooLong)?;
+        let out = out
+            .get_mut(..FRAME_HEADER_BYTES)
+            .ok_or(WireError::TooLong)?;
         out[0] = self.frame_type;
         out[1..3].copy_from_slice(&self.length.to_be_bytes());
         Ok(FRAME_HEADER_BYTES)
