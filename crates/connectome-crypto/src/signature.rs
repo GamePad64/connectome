@@ -171,11 +171,13 @@ impl CompositeSecretKey {
         Ok(Self { ed, mldsa })
     }
 
-    /// The Ed25519 seed, for seed-file writing only (pub(crate) on purpose:
-    /// the file format is the only public key-material surface). Gated on
-    /// std: the seed file writer is the sole caller.
+    /// The Ed25519 seed. Public since 2026-10-19 (session-cert ruling):
+    /// the seed file already stores it openly (the file IS the public
+    /// key-material surface), and the session layer's `cert::self_signed`
+    /// needs it to build the TLS certificate from the same identity.
+    /// Callers still owe the file-format-level protections (0600 etc.).
     #[cfg(feature = "std")]
-    pub(crate) fn ed_seed(&self) -> [u8; 32] {
+    pub fn ed_seed(&self) -> [u8; 32] {
         self.ed.to_bytes()
     }
 

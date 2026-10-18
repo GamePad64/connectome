@@ -21,3 +21,10 @@ tokio.workspace = true
 # Self-signed loopback certs for the endpoint-pair helper (dev-facing, but
 # loopback_pair() lives in the lib so every later test shares it).
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+# X.509 parse for embedded_key(): SPKI + custom extension extraction.
+x509-cert = "0.3.0-rc.4"
+rand_core.workspace = true
+time = { version = "0.3.55", features = ["std"] }
+
+[dev-dependencies]
+getrandom.workspace = true
