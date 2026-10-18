@@ -265,6 +265,7 @@ version = "0.1.0"
 dependencies = [
  "connectome-crypto",
  "connectome-frame",
+ "data-encoding",
  "dcbor",
  "getrandom 0.4.3",
  "ml-kem",

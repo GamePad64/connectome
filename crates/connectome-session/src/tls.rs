@@ -122,3 +122,56 @@ impl ServerCertVerifier for NoVerify {
         ]
     }
 }
+
+/// Client TLS config pinning the DIALED crypto-ID (mode (i) at the TLS
+/// layer when the cert carries it; mode (ii) still runs above — both
+/// layers verify, defense in depth).
+pub fn client_config_for_pin(
+    pinned: &connectome_crypto::hashcite::HashCite,
+) -> quinn::ClientConfig {
+    let verifier = Arc::new(crate::verifier::ConnectomeClientCertVerifier::new(
+        pinned.clone(),
+    ));
+    let mut tls = RustlsClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    ClientConfig::new(Arc::new(
+        QuicClientConfig::try_from(tls).expect("client TLS 1.3 suites"),
+    ))
+}
+
+/// Client config without a pin (loopback/dev; mode (ii) carries auth).
+pub fn alpn_client_config() -> quinn::ClientConfig {
+    let mut tls = RustlsClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NoVerify))
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    ClientConfig::new(Arc::new(
+        QuicClientConfig::try_from(tls).expect("client TLS 1.3 suites"),
+    ))
+}
+
+/// Server config presenting `secret`'s composite certificate. Client auth
+/// is at the session layer (bind proof, mode (ii)) — the TLS server cert
+/// verifier accepts structurally-valid connectome client certs only if a
+/// deployment turns mTLS on; v1 keeps TLS one-sided.
+pub fn server_config_for(
+    secret: &connectome_crypto::signature::CompositeSecretKey,
+) -> quinn::ServerConfig {
+    let ck = crate::cert::self_signed(secret, 24 * 365);
+    let cert = ck.end_entity_cert().expect("one cert").clone().into_owned();
+    // The private key is the Ed25519 seed we started from (cert module's
+    // PKCS#8 form) — CertifiedKey wraps it opaquely, so rebuild the DER.
+    let key_der = PrivateKeyDer::Pkcs8(crate::cert::ed25519_pkcs8(&secret.ed_seed()).into());
+    let mut tls = RustlsServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key_der)
+        .expect("server cert");
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    ServerConfig::with_crypto(Arc::new(
+        QuicServerConfig::try_from(tls).expect("server TLS 1.3 suites"),
+    ))
+}

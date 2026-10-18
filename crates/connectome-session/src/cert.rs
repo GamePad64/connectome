@@ -23,6 +23,10 @@ pub const MLDSA_EXT_OID: &[u64] = &[1, 3, 6, 1, 4, 1, 57349, 1];
 #[derive(Debug)]
 pub enum SessionError {
     Tls(rustls::Error),
+    /// QUIC-level connection failure (handshake, transport, closed).
+    Connect(quinn::ConnectionError),
+    /// Dial initiation failure (socket/routing).
+    Dial(quinn::ConnectError),
     Auth,
     Bind,
     Codec(CodecError),
@@ -34,6 +38,8 @@ impl std::fmt::Display for SessionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SessionError::Tls(e) => write!(f, "tls: {e}"),
+            SessionError::Connect(e) => write!(f, "connect: {e}"),
+            SessionError::Dial(e) => write!(f, "dial: {e}"),
             SessionError::Auth => write!(f, "identity pin mismatch"),
             SessionError::Bind => write!(f, "bind proof invalid"),
             SessionError::Codec(e) => write!(f, "codec: {e:?}"),
@@ -196,7 +202,7 @@ pub fn self_signed(secret: &CompositeSecretKey, hours: u32) -> rustls::sign::Cer
 }
 
 /// RFC 8410 §7 PKCS#8 encoding of an Ed25519 private key (the seed).
-fn ed25519_pkcs8(seed: &[u8; 32]) -> Vec<u8> {
+pub(crate) fn ed25519_pkcs8(seed: &[u8; 32]) -> Vec<u8> {
     // body = version(3) + alg(7) + OCTET STRING(2+34) = 46 = 0x2E
     let mut out = Vec::with_capacity(48);
     out.extend_from_slice(&[

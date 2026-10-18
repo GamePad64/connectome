@@ -28,3 +28,4 @@ time = { version = "0.3.55", features = ["std"] }
 
 [dev-dependencies]
 getrandom.workspace = true
+data-encoding = { workspace = true, features = ["alloc"] }

@@ -2,6 +2,8 @@
 //! protocol, with the TLS stack pinned to a post-quantum key exchange
 //! (spec §3.3). std/tokio only — this crate is the node/daemon side.
 
+pub mod bind;
 pub mod cert;
+pub mod session;
 pub mod tls;
 pub mod verifier;
