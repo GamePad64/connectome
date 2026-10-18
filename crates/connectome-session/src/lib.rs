@@ -4,6 +4,7 @@
 
 pub mod bind;
 pub mod cert;
+pub mod punch;
 pub mod session;
 pub mod tls;
 pub mod verifier;

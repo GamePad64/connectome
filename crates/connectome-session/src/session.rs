@@ -48,6 +48,14 @@ pub struct SessionHandle {
 }
 
 impl SessionHandle {
+    /// Crate-internal constructor (punch.rs builds handles the same way
+    /// session::connect does).
+    pub(crate) fn new(peer: HashCite, conn: Connection) -> Self {
+        Self { peer, conn }
+    }
+}
+
+impl SessionHandle {
     /// Open a bidirectional stream (plan 3+ protocol streams ride these).
     pub async fn open_stream(
         &self,
@@ -112,8 +120,8 @@ pub async fn connect(
                 continue;
             }
         };
-        match initiate_bind(&conn, secret).await {
-            Ok(peer) => return Ok(SessionHandle { peer, conn }),
+        match initiate_bind_on(&conn, secret).await {
+            Ok(peer) => return Ok(SessionHandle::new(peer, conn)),
             Err(e) => last = e,
         }
     }
@@ -155,15 +163,14 @@ pub async fn accept(
     write_frame(&mut tx, &my_proof).await?;
     drop(tx);
 
-    Ok(SessionHandle {
-        peer: claimed,
-        conn,
-    })
+    Ok(SessionHandle::new(claimed, conn))
 }
 
 // -- initiator side ----------------------------------------------------------
 
-async fn initiate_bind(
+/// Run the bind-proof exchange as the initiator over an existing QUIC
+/// connection (also the punch's final step).
+pub async fn initiate_bind_on(
     conn: &Connection,
     secret: &CompositeSecretKey,
 ) -> Result<HashCite, SessionError> {

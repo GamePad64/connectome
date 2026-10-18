@@ -175,3 +175,19 @@ pub fn server_config_for(
         QuicServerConfig::try_from(tls).expect("server TLS 1.3 suites"),
     ))
 }
+
+/// Server config with a throwaway self-signed cert (loopback/punch tests;
+/// identity is carried by the bind proof, not the TLS cert).
+pub fn alpn_server_config() -> quinn::ServerConfig {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).expect("self-signed");
+    let cert_der = CertificateDer::from(cert.cert);
+    let key_der = PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into());
+    let mut tls = RustlsServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_der], key_der)
+        .expect("server cert");
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    ServerConfig::with_crypto(Arc::new(
+        QuicServerConfig::try_from(tls).expect("server TLS 1.3 suites"),
+    ))
+}
