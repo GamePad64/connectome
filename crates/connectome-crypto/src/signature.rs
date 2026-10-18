@@ -73,6 +73,11 @@ impl SignatureList {
         let mut pos = 1usize;
         for (cite, sig, sig_len) in self.entries() {
             let CiteValue::Int(v) = cite.value;
+            // `entries_mut` hands out `&mut SigEntry`; a length past the
+            // storage bound must fail as a codec error, not index-panic.
+            if *sig_len as usize > MAX_SIG {
+                return Err(CodecError::TooLong);
+            }
             *out.get_mut(pos).ok_or(CodecError::TooLong)? = cite.registry as u8;
             pos += 1;
             put_leb128(zigzag(v), out, &mut pos)?;

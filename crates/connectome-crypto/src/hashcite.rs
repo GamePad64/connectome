@@ -26,9 +26,11 @@ fn profile_len(cose: i64) -> Option<usize> {
 }
 
 /// A cited digest. `digest[..len]` is the value; the rest is untouched.
+/// `alg` is read-only: the algorithm citation is fixed by the constructor
+/// (profile table), never edited in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashCite {
-    pub alg: AlgCite,
+    alg: AlgCite,
     digest: [u8; MAX_DIGEST],
     len: u8,
 }
@@ -62,6 +64,11 @@ impl HashCite {
 
     pub fn digest_bytes(&self) -> &[u8] {
         &self.digest[..self.len as usize]
+    }
+
+    /// The algorithm citation (SHA-256 or SHA-512 in the v1 profile).
+    pub fn alg(&self) -> AlgCite {
+        self.alg
     }
 
     /// Wire: registry byte ‖ zigzag-LEB128(int) ‖ digest. 34 bytes for

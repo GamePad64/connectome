@@ -1,4 +1,6 @@
 use connectome_crypto::cryptoid::{crypto_id, from_base32_mdns, from_hex, to_base32_mdns, to_hex};
+use connectome_crypto::hashcite::HashCite;
+use connectome_crypto::registry::CodecError;
 use connectome_crypto::signature::CompositeSecretKey;
 
 fn fixed_key() -> CompositeSecretKey {
@@ -53,4 +55,40 @@ fn base32_mdns_is_55_chars_and_roundtrips() {
     let text = to_base32_mdns(&id);
     assert_eq!(text.len(), 55); // ceil(34 * 8 / 5), no padding — fits 63-byte DNS label
     assert_eq!(from_base32_mdns(&text).unwrap(), id);
+}
+
+// The 68/55-char contract is a length PIN, not a side effect of hex/base32
+// decoding: a well-formed longer encoding (a SHA-512 cite) must be rejected
+// by the pin itself, before any decoder runs.
+
+/// A validly encoded 66-byte SHA-512 cite: hex is 132 lowercase chars,
+/// base32 is 106 chars — both are valid codec input for their decoder.
+fn sha512_cite_textforms() -> (String, String) {
+    let cite = HashCite::new_sha512(&[0x5Au8; 64]);
+    let mut wire = [0u8; 66];
+    let n = cite.encode(&mut wire).unwrap();
+    assert_eq!(n, 66);
+    let hex = data_encoding::HEXLOWER.encode(&wire[..n]);
+    let b32 = data_encoding::BASE32_NOPAD.encode(&wire[..n]);
+    assert_eq!(hex.len(), 132);
+    assert_eq!(b32.len(), 106);
+    (hex, b32)
+}
+
+#[test]
+fn from_hex_pins_length_against_sha512_cite() {
+    let (hex, _) = sha512_cite_textforms();
+    assert_eq!(
+        from_hex(&hex).unwrap_err(),
+        CodecError::InvalidInput, // the pin fires; the hex itself would decode
+    );
+}
+
+#[test]
+fn from_base32_mdns_pins_length_against_sha512_cite() {
+    let (_, b32) = sha512_cite_textforms();
+    assert_eq!(
+        from_base32_mdns(&b32).unwrap_err(),
+        CodecError::InvalidInput, // the pin fires; the base32 itself would decode
+    );
 }
