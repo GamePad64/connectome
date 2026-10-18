@@ -1,0 +1,23 @@
+[package]
+name = "connectome-session"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["e2e"]
+# E2E (identity-bound QUIC) handshakes; MCU-grade builds strip this.
+e2e = ["dep:ml-kem"]
+
+[dependencies]
+connectome-crypto = { path = "../connectome-crypto" }
+connectome-frame = { path = "../connectome-frame" }
+dcbor.workspace = true
+ml-kem = { workspace = true, optional = true }
+quinn = { workspace = true, default-features = false, features = ["log", "runtime-tokio", "rustls-aws-lc-rs"] }
+rustls.workspace = true
+tokio.workspace = true
+# Self-signed loopback certs for the endpoint-pair helper (dev-facing, but
+# loopback_pair() lives in the lib so every later test shares it).
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
