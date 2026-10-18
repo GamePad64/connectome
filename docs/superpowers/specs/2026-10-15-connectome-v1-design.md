@@ -374,6 +374,16 @@ Subnet scope is **a relay policy, not a cryptographic boundary** — stated
 honestly; strict confinement requires encrypting the payload under a subnet
 session key (application's choice).
 
+**Subnet membership tiers** (2026-10-18): `SubnetPolicy` is a trait in
+connectome with two v1 implementations — `open` (any node on the link; the
+mDNS default) and `static` (config-pinned allowlist of crypto-IDs). A third,
+journal-backed tier — membership as a signed record journal (join/invite/
+kick, deterministic replay, the meshveil model) backed by a **PDS store** —
+lives *above* connectome (pds/meshveil side), plugged in through the trait:
+connectome must never depend on pds (pds sits on connectome — a dependency
+would be circular). No centralized config server exists at any tier; the
+journal is replicated peer-to-peer.
+
 ### 5.3 Relay policy and anti-spam
 
 Receive → verify signature → dedup → deliver (if subscribed) → relay to N
