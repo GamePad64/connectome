@@ -79,13 +79,14 @@ pub fn route_raw(
     }
 }
 
-/// Splice two already-accepted session streams: byte-level copy in both
-/// directions, one task per direction. The relay parses nothing inside
-/// (spec §8.3). Returns when either side closes.
-pub async fn splice_streams<S1, S2>(a_io: &mut S1, b_io: &mut S2) -> std::io::Result<(u64, u64)>
+/// Splice one direction: copy `read_half` → `write_half` until EOF. The
+/// relay calls it twice (A.recv→B.send, B.recv→A.send) — quinn halves are
+/// single-direction, so a bidirectional `copy_bidirectional` pair does not
+/// apply. The relay parses nothing (spec §8.3).
+pub async fn splice_one<R, W>(read_half: &mut R, write_half: &mut W) -> std::io::Result<u64>
 where
-    S1: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-    S2: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
 {
-    tokio::io::copy_bidirectional(a_io, b_io).await
+    tokio::io::copy(read_half, write_half).await
 }
