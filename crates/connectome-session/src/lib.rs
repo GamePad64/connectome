@@ -4,6 +4,8 @@
 
 pub mod bind;
 pub mod cert;
+#[cfg(feature = "e2e")]
+pub mod e2e;
 pub mod punch;
 pub mod session;
 pub mod tls;
