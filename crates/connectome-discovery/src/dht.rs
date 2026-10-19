@@ -1,0 +1,144 @@
+//! DHT (Kademlia-lite, spec §4.1): server-free global discovery.
+//!
+//! v1 protocol — three request/response pairs, each a dCBOR array carried
+//! in a session stream frame (plan 2's authenticated sessions; k=16,
+//! record TTL min(announce.ttl, 3600)):
+//!
+//! * `DHT_STORE  [announce_bytes]` → `["ok"] | ["err", reason]`
+//! * `DHT_FIND_VALUE [id_triple]`  → `[announce_bytes...]` (empty: no hit)
+//! * `DHT_PING []`                 → `[]`
+//!
+//! **Signature verified before accepting STORE** (Review Focus 4): a
+//! forged announce never enters the node's cache, so FIND_VALUE can only
+//! return records that some node verified. Routing: XOR metric over the
+//! ID digest; nodes hold the k nearest (enforcement is a plan-5 policy —
+//! this module provides the pure ordering).
+//!
+//! The transport shape here is **pure functions**: encode_* produces the
+//! request bytes, serve_* consumes them against a local cache. Plans 4–5
+//! wrap them in session-stream IO; tests exercise the pure layer (the
+//! transport itself is plan 2's tested surface).
+
+use crate::announce::{self, Announce};
+use crate::cache::DiscoveryCache;
+use connectome_crypto::hashcite::HashCite;
+use dcbor::CBOR;
+
+/// Replication factor (spec §4.1: k=16).
+pub const K: usize = 16;
+
+const TAG_STORE: u64 = 1;
+const TAG_FIND: u64 = 2;
+const TAG_PING: u64 = 3;
+
+fn cite_cbor(c: &HashCite) -> CBOR {
+    let mut triple = [0u8; 66];
+    let n = c.encode(&mut triple).expect("cite fits");
+    CBOR::to_byte_string(&triple[..n])
+}
+
+// -- STORE -------------------------------------------------------------------
+
+pub fn encode_store(a: &Announce) -> Vec<u8> {
+    CBOR::from(vec![
+        CBOR::from(TAG_STORE),
+        CBOR::to_byte_string(a.encode()),
+    ])
+    .to_cbor_data()
+}
+
+/// Serve a STORE: verify the announce (signature + self-consistency),
+/// insert into the local cache. Returns the reply bytes and whether the
+/// record was accepted.
+pub fn serve_store(request: &[u8], cache: &mut DiscoveryCache, now: u64) -> (Vec<u8>, bool) {
+    let parsed = (|| -> Option<Announce> {
+        let arr = CBOR::try_from_data(request).ok()?.try_array().ok()?;
+        if arr.len() != 2 || u64::try_from(i64::try_from(arr[0].clone()).ok()?).ok()? != TAG_STORE {
+            return None;
+        }
+        let bytes = arr[1].try_byte_string().ok()?;
+        Announce::decode(bytes.as_slice()).ok()
+    })();
+    let Some(a) = parsed else {
+        return (err_reply("malformed"), false);
+    };
+    if !a.verify() {
+        return (err_reply("forged"), false);
+    }
+    match cache.insert(a, crate::Source::Dht, now) {
+        Ok(()) => (ok_reply(), true),
+        Err(crate::cache::CacheError::Expired) => (err_reply("expired"), false),
+        Err(_) => (err_reply("rejected"), false),
+    }
+}
+
+// -- FIND_VALUE --------------------------------------------------------------
+
+pub fn encode_find_value(id: &HashCite) -> Vec<u8> {
+    CBOR::from(vec![CBOR::from(TAG_FIND), cite_cbor(id)]).to_cbor_data()
+}
+
+/// Serve a FIND_VALUE: every cached announce for the ID (already verified
+/// at their STORE-time).
+pub fn serve_find_value(request: &[u8], cache: &DiscoveryCache) -> Vec<Announce> {
+    let Some(id) = (|| {
+        let arr = CBOR::try_from_data(request).ok()?.try_array().ok()?;
+        if arr.len() != 2 || u64::try_from(i64::try_from(arr[0].clone()).ok()?).ok()? != TAG_FIND {
+            return None;
+        }
+        let b = arr[1].try_byte_string().ok()?;
+        HashCite::decode(b.as_slice()).map(|(c, _)| c).ok()
+    })() else {
+        return Vec::new();
+    };
+    cache.lookup(&id).into_iter().cloned().collect()
+}
+
+// -- PING --------------------------------------------------------------------
+
+pub fn encode_ping() -> Vec<u8> {
+    CBOR::from(vec![CBOR::from(TAG_PING)]).to_cbor_data()
+}
+
+pub fn serve_ping(request: &[u8]) -> bool {
+    CBOR::try_from_data(request)
+        .ok()
+        .and_then(|c| c.try_array().ok())
+        .map(|arr| {
+            arr.len() == 1
+                && i64::try_from(arr[0].clone())
+                    .map(|v| u64::try_from(v).ok() == Some(TAG_PING))
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+// -- routing -----------------------------------------------------------------
+
+/// XOR distance over the two cites' digests.
+pub fn xor_distance(a: &HashCite, b: &HashCite) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (i, (x, y)) in a.digest_bytes().iter().zip(b.digest_bytes()).enumerate() {
+        out[i] = x ^ y;
+    }
+    out
+}
+
+/// Order candidate IDs by XOR distance to `me`, nearest first (pure; the
+/// k-nearest retention decision is a plan-5 policy on top of this).
+pub fn route_toward(me: &HashCite, mut candidates: Vec<HashCite>) -> Vec<HashCite> {
+    candidates.sort_by_key(|c| xor_distance(me, c));
+    candidates
+}
+
+// -- reply plumbing ----------------------------------------------------------
+
+fn ok_reply() -> Vec<u8> {
+    CBOR::from(vec![CBOR::from("ok")]).to_cbor_data()
+}
+
+fn err_reply(reason: &str) -> Vec<u8> {
+    CBOR::from(vec![CBOR::from("err"), CBOR::from(reason)]).to_cbor_data()
+}
+
+const _: fn(&Announce) -> bool = announce::is_self_consistent;
