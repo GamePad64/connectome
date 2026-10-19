@@ -4,4 +4,14 @@
 //! happens in the session handshake's pin.
 
 pub mod announce;
+pub mod cache;
 pub mod roles;
+
+/// Where a cached announce came from (spec §4.1 backends).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Mdns,
+    Px,
+    Dsrv,
+    Dht,
+}
