@@ -6,6 +6,8 @@
 pub mod announce;
 pub mod cache;
 pub mod mdns;
+pub mod policy;
+pub mod px;
 pub mod roles;
 
 /// Where a cached announce came from (spec §4.1 backends).

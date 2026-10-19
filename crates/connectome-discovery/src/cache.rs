@@ -131,6 +131,14 @@ impl DiscoveryCache {
         self.total_len()
     }
 
+    /// All live announce groups (per-ID), for PX serving. Expired entries
+    /// are skipped; the order is unspecified.
+    pub fn all(&self) -> impl Iterator<Item = Vec<&Announce>> {
+        self.entries
+            .values()
+            .map(|v| v.iter().map(|e| &e.announce).collect::<Vec<_>>())
+    }
+
     fn total_len(&self) -> usize {
         self.entries.values().map(Vec::len).sum()
     }
