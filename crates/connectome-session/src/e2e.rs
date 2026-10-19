@@ -36,7 +36,7 @@ pub const MLKEM_CT: usize = 1088;
 pub const MLKEM_EK: usize = 1184;
 
 /// The session keys an E2E handshake produces, and its downgrade state.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct E2eKeys {
     /// Key for sending (initiator: `send` is theirs to encrypt with).
     pub send: [u8; 32],
@@ -45,6 +45,12 @@ pub struct E2eKeys {
     /// false = classical-only (peer had no static ML-KEM key): the spec
     /// §3.3 downgrade marker, policy-checkable.
     pub pq: bool,
+}
+
+impl core::fmt::Debug for E2eKeys {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&format!("E2eKeys(<redacted>, pq={})", self.pq))
+    }
 }
 
 /// What the initiator needs about the peer: their static ML-KEM
