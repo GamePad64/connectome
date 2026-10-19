@@ -11,7 +11,7 @@ gossip, and relay — PQ by default, no mandatory servers. Spec:
 | 1 | this | `connectome-crypto`, `connectome-frame` |
 | 2 | session | `connectome-session` |
 | 3 | discovery | `connectome-discovery` |
-| 4 | push+relay | `connectome-gossip`, `connectome-relay` |
+| 4 | push+relay | `connectome-gossip` (topics/events/dedup/epidemic), `connectome-relay` (control, bridges, relayed E2E) — this plan |
 | 5 | runtime | `connectome-node`, `connectomed`, `connectome-ffi` |
 
 ## Gates
