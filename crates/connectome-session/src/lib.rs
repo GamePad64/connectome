@@ -8,5 +8,6 @@ pub mod cert;
 pub mod e2e;
 pub mod punch;
 pub mod session;
+pub use session::SessionHandle;
 pub mod tls;
 pub mod verifier;

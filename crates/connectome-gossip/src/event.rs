@@ -157,3 +157,8 @@ fn parse_pubkey(bytes: &[u8]) -> Option<CompositePublicKey> {
     mldsa.copy_from_slice(&bytes[ED_PK..]);
     Some(CompositePublicKey { ed, mldsa })
 }
+
+/// An empty signature list (placeholder before signing).
+pub fn empty_sig() -> SignatureList {
+    SignatureList::decode(&[0u8]).expect("empty list").0
+}

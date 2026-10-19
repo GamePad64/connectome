@@ -6,7 +6,6 @@ use connectome_gossip::event::{self, Event};
 use connectome_gossip::topic::TopicId;
 use proptest::prelude::*;
 
-
 fn fixed_key() -> connectome_crypto::signature::CompositeSecretKey {
     let ed_seed = [0x42u8; 32];
     let mldsa_seed: [u8; 32] =

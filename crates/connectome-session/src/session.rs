@@ -74,6 +74,12 @@ impl SessionHandle {
         rx
     }
 
+    /// Identity of the underlying QUIC connection (echo-guard for gossip
+    /// relay-on: same-connection handles compare equal).
+    pub fn connection_id(&self) -> u64 {
+        self.conn.stable_id() as u64
+    }
+
     /// Send a datagram (QUIC datagram feature enabled in tls.rs configs).
     pub fn send_datagram(&self, data: Vec<u8>) -> Result<(), SessionError> {
         self.conn

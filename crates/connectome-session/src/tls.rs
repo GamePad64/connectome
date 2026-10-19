@@ -129,6 +129,7 @@ impl ServerCertVerifier for NoVerify {
 pub fn client_config_for_pin(
     pinned: &connectome_crypto::hashcite::HashCite,
 ) -> quinn::ClientConfig {
+    provider_ready();
     let verifier = Arc::new(crate::verifier::ConnectomeClientCertVerifier::new(
         pinned.clone(),
     ));
@@ -144,6 +145,7 @@ pub fn client_config_for_pin(
 
 /// Client config without a pin (loopback/dev; mode (ii) carries auth).
 pub fn alpn_client_config() -> quinn::ClientConfig {
+    provider_ready();
     let mut tls = RustlsClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoVerify))
@@ -161,6 +163,7 @@ pub fn alpn_client_config() -> quinn::ClientConfig {
 pub fn server_config_for(
     secret: &connectome_crypto::signature::CompositeSecretKey,
 ) -> quinn::ServerConfig {
+    provider_ready(); // ensure the process default is installed
     let ck = crate::cert::self_signed(secret, 24 * 365);
     let cert = ck.end_entity_cert().expect("one cert").clone().into_owned();
     // The private key is the Ed25519 seed we started from (cert module's
@@ -179,6 +182,7 @@ pub fn server_config_for(
 /// Server config with a throwaway self-signed cert (loopback/punch tests;
 /// identity is carried by the bind proof, not the TLS cert).
 pub fn alpn_server_config() -> quinn::ServerConfig {
+    provider_ready();
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).expect("self-signed");
     let cert_der = CertificateDer::from(cert.cert);
     let key_der = PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into());

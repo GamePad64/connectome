@@ -146,7 +146,10 @@ impl SignatureList {
 }
 
 /// Composite secret key: lives only from seeds (seed file, Task 5); no
-/// expanded-key form exists on purpose.
+/// expanded-key form exists on purpose. Clone is sound: both halves are
+/// key-material types that clone bytewise (dalek SigningKey, ml-dsa
+/// SigningKey) and zeroize their own copies on drop.
+#[derive(Clone)]
 pub struct CompositeSecretKey {
     ed: ed25519_dalek::SigningKey,
     mldsa: MlSigningKey<MlDsa65>,
