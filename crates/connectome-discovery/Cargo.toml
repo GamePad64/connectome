@@ -10,7 +10,9 @@ connectome-crypto = { path = "../connectome-crypto" }
 connectome-frame = { path = "../connectome-frame" }
 connectome-session = { path = "../connectome-session" }
 dcbor.workspace = true
+mdns-sd = "0.21.6"
 sha2.workspace = true
+data-encoding = { version = "2", default-features = false }
 tokio.workspace = true
 
 [dev-dependencies]

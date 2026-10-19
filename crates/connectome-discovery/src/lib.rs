@@ -5,6 +5,7 @@
 
 pub mod announce;
 pub mod cache;
+pub mod mdns;
 pub mod roles;
 
 /// Where a cached announce came from (spec §4.1 backends).
@@ -14,4 +15,17 @@ pub enum Source {
     Px,
     Dsrv,
     Dht,
+}
+
+use connectome_crypto::hashcite::HashCite;
+
+use crate::announce::Announce;
+
+/// One backend of the pull-plane (spec §4.1 trait).
+pub trait Discovery {
+    /// Publish our announce through this backend (no-op for passive ones).
+    fn publish(&self, a: &Announce);
+
+    /// All records this backend currently holds for `id`, best first.
+    fn lookup(&self, id: &HashCite) -> Vec<(Announce, Source)>;
 }

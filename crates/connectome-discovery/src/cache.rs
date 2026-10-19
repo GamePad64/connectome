@@ -70,16 +70,18 @@ impl DiscoveryCache {
         }
 
         let sig_hash = sig_hash_of(&a);
-        let key = a.crypto_id.digest_bytes().to_vec();
+        let key: Vec<u8> = a.crypto_id.digest_bytes().to_vec();
 
         // Dedup: identical (crypto_id, sig) refreshes the entry.
-        if let Some(slot) = self.entries.get_mut(&key) {
-            if let Some(existing) = slot.iter_mut().find(|e| e.sig_hash == sig_hash) {
-                existing.inserted_at = now;
-                existing.source = source;
-                existing.announce = a;
-                return Ok(());
-            }
+        if let Some(existing) = self
+            .entries
+            .get_mut(&key)
+            .and_then(|slot| slot.iter_mut().find(|e| e.sig_hash == sig_hash))
+        {
+            existing.inserted_at = now;
+            existing.source = source;
+            existing.announce = a;
+            return Ok(());
         }
 
         if self.total_len() >= self.capacity {
@@ -101,7 +103,7 @@ impl DiscoveryCache {
     pub fn lookup(&self, id: &HashCite) -> Vec<&Announce> {
         let mut hits: Vec<&Entry> = self
             .entries
-            .get(&id.digest_bytes().to_vec())
+            .get(id.digest_bytes())
             .map(|v| v.iter().collect())
             .unwrap_or_default();
         hits.sort_by(|x, y| {
@@ -117,10 +119,10 @@ impl DiscoveryCache {
     /// A dial to this source failed: drop its entries for `id` (spec §4.1
     /// "failed dials demote the source").
     pub fn demote(&mut self, id: &HashCite, source: Source) {
-        if let Some(v) = self.entries.get_mut(&id.digest_bytes().to_vec()) {
+        if let Some(v) = self.entries.get_mut(id.digest_bytes()) {
             v.retain(|e| e.source != source);
             if v.is_empty() {
-                self.entries.remove(&id.digest_bytes().to_vec());
+                self.entries.remove(id.digest_bytes());
             }
         }
     }
