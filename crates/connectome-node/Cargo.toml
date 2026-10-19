@@ -1,0 +1,21 @@
+[package]
+name = "connectome-node"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+connectome-crypto = { path = "../connectome-crypto" }
+connectome-frame = { path = "../connectome-frame" }
+connectome-session = { path = "../connectome-session" }
+connectome-discovery = { path = "../connectome-discovery" }
+connectome-gossip = { path = "../connectome-gossip" }
+connectome-relay = { path = "../connectome-relay" }
+dcbor.workspace = true
+tokio.workspace = true
+quinn.workspace = true
+
+[dev-dependencies]
+getrandom.workspace = true
+rand_core.workspace = true

@@ -338,6 +338,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "connectome-node"
+version = "0.1.0"
+dependencies = [
+ "connectome-crypto",
+ "connectome-discovery",
+ "connectome-frame",
+ "connectome-gossip",
+ "connectome-relay",
+ "connectome-session",
+ "dcbor",
+ "getrandom 0.4.3",
+ "quinn",
+ "rand_core 0.10.1",
+ "tokio",
+]
+
+[[package]]
 name = "connectome-relay"
 version = "0.1.0"
 dependencies = [
