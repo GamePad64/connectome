@@ -1,0 +1,23 @@
+[package]
+name = "connectome-relay"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["e2e"]
+e2e = ["connectome-session/e2e"]
+
+[dependencies]
+connectome-crypto = { path = "../connectome-crypto" }
+connectome-frame = { path = "../connectome-frame" }
+connectome-session = { path = "../connectome-session" }
+connectome-discovery = { path = "../connectome-discovery" }
+dcbor.workspace = true
+tokio.workspace = true
+quinn.workspace = true
+
+[dev-dependencies]
+getrandom.workspace = true
+rand_core.workspace = true
