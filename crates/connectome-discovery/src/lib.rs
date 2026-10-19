@@ -7,6 +7,7 @@ pub mod announce;
 pub mod cache;
 pub mod dht;
 pub mod dsrv;
+pub mod facade;
 pub mod mdns;
 pub mod policy;
 pub mod px;
