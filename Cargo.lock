@@ -311,6 +311,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "connectome-gossip"
+version = "0.1.0"
+dependencies = [
+ "connectome-crypto",
+ "connectome-frame",
+ "connectome-session",
+ "data-encoding",
+ "dcbor",
+ "getrandom 0.4.3",
+ "proptest",
+ "rand_core 0.10.1",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "connectome-session"
 version = "0.1.0"
 dependencies = [
