@@ -264,8 +264,10 @@ Announce = {
   roles:      bits,            // client | relay | dsrv
   signed_at:  u64,             // seconds, publisher's clock
   ttl_secs:   u32,             // cache bound; receiver policy caps it
-  sig:        SignatureList
-}
+  sig:        SignatureList,
+  pubkey:     CompositePublicKey  // added plan 3 (2026-10-19): self-
+}                               // contained records; the cache verifies
+                                // without discovery (bind-proof precedent)
 ```
 
 **Discovery is untrusted.** Authentication happens in the handshake (pin on
