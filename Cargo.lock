@@ -287,6 +287,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "connectome-discovery"
+version = "0.1.0"
+dependencies = [
+ "connectome-crypto",
+ "connectome-frame",
+ "connectome-session",
+ "dcbor",
+ "getrandom 0.4.3",
+ "proptest",
+ "rand_core 0.10.1",
+ "tokio",
+]
+
+[[package]]
 name = "connectome-frame"
 version = "0.1.0"
 dependencies = [
