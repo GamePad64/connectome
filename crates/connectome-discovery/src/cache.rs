@@ -139,6 +139,15 @@ impl DiscoveryCache {
             .map(|v| v.iter().map(|e| &e.announce).collect::<Vec<_>>())
     }
 
+    /// Owned copy of every cached announce (persistence). Expired entries
+    /// are skipped.
+    pub fn all_owned(&self) -> Vec<Announce> {
+        self.entries
+            .values()
+            .flat_map(|v| v.iter().map(|e| e.announce.clone()))
+            .collect()
+    }
+
     fn total_len(&self) -> usize {
         self.entries.values().map(Vec::len).sum()
     }
