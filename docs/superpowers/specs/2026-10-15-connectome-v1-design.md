@@ -602,6 +602,34 @@ All names verified free on crates.io (2026-10-15). Working name history:
 "p2pnet" (IDEA.md) rejected as too close to libp2p; "connectome" chosen (the
 brain's wiring diagram: identity-heavy nodes, woven links).
 
+## 11.1 GOST cipher suite profile (optional, post-v1 enablement)
+
+A national-standard profile beside the v1 baseline, following the
+crypto-id-map findings: Streebog, Kuznyechik, Magma and MGM have **no
+IANA hash/AEAD/KDF identifiers** — GOST lives in the registries only as
+*compositions*: TLS 1.3 cipher suites `0xC103`–`0xC106` (RFC 9367,
+Kuznyechik-MGM / Magma-MGM, L/S rekeying) and SignatureScheme
+`0x0709`–`0x070F` (GOST R 34.10-2012). Therefore:
+
+- The profile cites the **TLS suite id** (registry tag 6) as the single
+  composite citation — exactly the TLS 1.3 design ("a suite names the
+  symmetric layer"), not per-algorithm cites that don't exist.
+- Recommended suite: `0xC103` Kuznyechik-MGM-L; `Magma-MGM-L` `0xC104`
+  for compatibility with older GOST deployments.
+- Signature: GOST R 34.10-2012-256/512 cited as TLS SignatureScheme
+  values (tag 6, `0x0709`+); parameter set (A/B/C/D) is profile policy.
+- The preimage/handshake structure is unchanged: the GOST suite slots
+  into the same SignatureList/array shapes; only the cited algorithms
+  and the KDF (Streebog-256 as HKDF hash — an out-of-registry
+  algorithm, cited by the suite id) differ.
+- Enablement: behind a `gost` feature (like `e2e`); Rust crates exist
+  and are maintained (`kuznyechik` 0.9, `streebog` 0.11, 2026-03/04);
+  no `no_std` requirement for this feature. Use case: regulated
+  environments mandating GOST; v1 baseline (Ed25519+ML-DSA, X25519MLKEM768)
+  remains the default and is not negotiable inside GOST-only enclaves
+  (a GOST-only peer refuses to interop with the PQ profile — by design,
+  policy is per-deployment).
+
 ## 12. Out of scope for v1 (single list)
 
 Multi-hop relays; ACP emulation in DHT; WebRTC binding and signaling relay
