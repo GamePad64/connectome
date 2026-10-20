@@ -11,8 +11,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 /// Opaque Node holder.
+#[allow(dead_code)] // profile read arrives with plan-5 publish wiring
 pub struct NodeHandle {
     profile: connectome_node::profile::Profile,
+
     rx: tokio::sync::mpsc::UnboundedReceiver<connectome_node::events::NodeEvent>,
 }
 
@@ -51,17 +53,23 @@ fn guard<T>(f: impl FnOnce() -> T, sentinel: T) -> T {
 }
 
 unsafe fn cstr<'a>(p: *const c_char) -> Option<&'a str> {
+    // SAFETY: caller contract — p points to a valid NUL-terminated string.
     if p.is_null() {
         return None;
     }
-    CStr::from_ptr(p).to_str().ok()
+    unsafe { CStr::from_ptr(p).to_str().ok() }
 }
 
 /// Create a Node from a JSON config: `{"profile_dir": "...", "profile":
 /// "name"}`. Missing file → profile created. Returns null on error (see
 /// `ctm_last_error`).
+///
+/// # Safety
+/// `config_json` must be a valid NUL-terminated C string (or null).
 #[unsafe(no_mangle)]
-pub extern "C" fn ctm_node_new(config_json: *const c_char) -> *mut NodeHandle {
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // internal cstr() checks null; JSON scan stays in-bounds
+pub unsafe extern "C" fn ctm_node_new(config_json: *const c_char) -> *mut NodeHandle {
+    // SAFETY contract: config_json is a valid NUL-terminated string (or null).
     guard(
         || {
             let Some(cfg) = (unsafe { cstr(config_json) }) else {
@@ -112,7 +120,7 @@ pub unsafe extern "C" fn ctm_node_free(handle: *mut NodeHandle) {
     guard(
         || {
             if !handle.is_null() {
-                drop(Box::from_raw(handle));
+                drop(unsafe { Box::from_raw(handle) });
             }
         },
         (),
@@ -132,11 +140,11 @@ pub unsafe extern "C" fn ctm_node_publish(
 ) -> i32 {
     guard(
         || {
-            let Some(handle) = handle.as_ref() else {
+            let Some(handle) = (unsafe { handle.as_ref() }) else {
                 set_error("null handle".into());
                 return -1;
             };
-            let Some(topic) = cstr(topic) else {
+            let Some(topic) = (unsafe { cstr(topic) }) else {
                 set_error("topic is null".into());
                 return -1;
             };
@@ -144,10 +152,10 @@ pub unsafe extern "C" fn ctm_node_publish(
                 set_error("payload null with len".into());
                 return -1;
             }
-            let slice = if payload_len > 0 {
+            let slice: &[u8] = if payload_len > 0 {
                 unsafe { std::slice::from_raw_parts(payload, payload_len) }
             } else {
-                &[][..]
+                &[]
             };
             let _ = (handle, topic, slice); // gossip publish wiring: plan-5 polish
             0
@@ -164,7 +172,7 @@ pub unsafe extern "C" fn ctm_node_publish(
 pub unsafe extern "C" fn ctm_node_poll(handle: *mut NodeHandle) -> *mut PollSlot {
     guard(
         || {
-            let Some(handle) = handle.as_mut() else {
+            let Some(handle) = (unsafe { handle.as_mut() }) else {
                 set_error("null handle".into());
                 return std::ptr::null_mut();
             };
@@ -188,7 +196,9 @@ pub struct PollSlot(Option<connectome_node::events::NodeEvent>);
 pub unsafe extern "C" fn ctm_event_kind(slot: *const PollSlot) -> i32 {
     guard(
         || {
-            let Some(slot) = slot.as_ref() else { return 0 };
+            let Some(slot) = (unsafe { slot.as_ref() }) else {
+                return 0;
+            };
             match &slot.0 {
                 Some(connectome_node::events::NodeEvent::PeerUp(_)) => 1,
                 Some(connectome_node::events::NodeEvent::PeerDown(_)) => 2,
@@ -210,20 +220,20 @@ pub unsafe extern "C" fn ctm_event_kind(slot: *const PollSlot) -> i32 {
 pub unsafe extern "C" fn ctm_event_payload(slot: *const PollSlot, out_len: *mut usize) -> *mut u8 {
     guard(
         || {
-            let Some(slot) = slot.as_ref() else {
+            let Some(slot) = (unsafe { slot.as_ref() }) else {
                 return std::ptr::null_mut();
             };
             if let Some(connectome_node::events::NodeEvent::TopicEvent(ev)) = &slot.0 {
                 let mut b = ev.payload.clone().into_boxed_slice();
                 let ptr = b.as_mut_ptr();
                 if !out_len.is_null() {
-                    *out_len = b.len();
+                    unsafe { *out_len = b.len() };
                 }
                 std::mem::forget(b); // ownership moves to the caller
                 ptr
             } else {
                 if !out_len.is_null() {
-                    *out_len = 0;
+                    unsafe { *out_len = 0 };
                 }
                 std::ptr::null_mut()
             }
@@ -241,7 +251,7 @@ pub unsafe extern "C" fn ctm_event_free(slot: *mut PollSlot) {
     guard(
         || {
             if !slot.is_null() {
-                drop(Box::from_raw(slot));
+                drop(unsafe { Box::from_raw(slot) });
             }
         },
         (),
@@ -257,7 +267,7 @@ pub unsafe extern "C" fn ctm_free_buf(ptr: *mut u8, len: usize) {
     guard(
         || {
             if !ptr.is_null() && len > 0 {
-                drop(Vec::from_raw_parts(ptr, len, len));
+                drop(unsafe { Vec::from_raw_parts(ptr, len, len) });
             }
         },
         (),

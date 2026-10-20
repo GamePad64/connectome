@@ -41,7 +41,7 @@ fn bad_config_returns_null_and_error_value() {
     // The minimal parser tolerates the absence of fields → profile_dir
     // missing is the error path: null handle, error slot set.
     assert!(handle.is_null(), "missing profile_dir ⇒ null");
-    let err = unsafe { connectome_ffi::ctm_last_error() };
+    let err = connectome_ffi::ctm_last_error();
     let msg = unsafe { CStr::from_ptr(err) }
         .to_string_lossy()
         .into_owned();
@@ -51,9 +51,8 @@ fn bad_config_returns_null_and_error_value() {
 #[test]
 fn null_arguments_are_errors_not_panics() {
     let handle = std::ptr::null_mut();
-    let rc = unsafe {
-        connectome_ffi::ctm_node_publish(handle, b"t\0".as_ptr().cast(), std::ptr::null(), 0)
-    };
+    let rc =
+        unsafe { connectome_ffi::ctm_node_publish(handle, c"t".as_ptr(), std::ptr::null(), 0) };
     assert_eq!(rc, -1);
     let msg = unsafe { CStr::from_ptr(connectome_ffi::ctm_last_error()) };
     assert!(!msg.to_string_lossy().is_empty());
