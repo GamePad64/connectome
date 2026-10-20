@@ -1,0 +1,31 @@
+[package]
+name = "connectomed"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "connectomed"
+path = "src/main.rs"
+
+[[bin]]
+name = "connectomectl"
+path = "src/bin/connectomectl.rs"
+
+[dependencies]
+connectome-crypto = { path = "../connectome-crypto" }
+connectome-discovery = { path = "../connectome-discovery" }
+connectome-gossip = { path = "../connectome-gossip" }
+connectome-relay = { path = "../connectome-relay" }
+connectome-node = { path = "../connectome-node" }
+connectome-session = { path = "../connectome-session" }
+dcbor.workspace = true
+tokio.workspace = true
+clap = { version = "4", features = ["derive"] }
+toml = "0.8"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+getrandom.workspace = true
+rand_core.workspace = true
