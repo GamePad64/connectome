@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/connectome-crypto", "crates/connectome-frame", "crates/connectome-session", "crates/connectome-discovery", "crates/connectome-gossip", "crates/connectome-relay", "crates/connectome-node", "crates/connectomed"]
+members = ["crates/connectome-crypto", "crates/connectome-frame", "crates/connectome-session", "crates/connectome-discovery", "crates/connectome-gossip", "crates/connectome-relay", "crates/connectome-node", "crates/connectomed", "crates/connectome-ffi"]
 
 [workspace.package]
 edition = "2024"

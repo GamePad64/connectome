@@ -410,6 +410,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "connectome-ffi"
+version = "0.1.0"
+dependencies = [
+ "connectome-crypto",
+ "connectome-discovery",
+ "connectome-gossip",
+ "connectome-node",
+ "dcbor",
+ "tokio",
+]
+
+[[package]]
 name = "connectome-frame"
 version = "0.1.0"
 dependencies = [
