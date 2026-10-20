@@ -19,3 +19,28 @@ pub fn parse(text: &str) -> Result<Config, toml::de::Error> {
 pub fn to_string(cfg: &Config) -> Result<String, toml::ser::Error> {
     toml::to_string_pretty(cfg)
 }
+
+/// Per-OS config dir (plan 6): CONNECTOME_DIR override; windows = APPDATA;
+/// unix = HOME/.config. Android/IOS callers pass the app dir explicitly.
+pub fn config_dir() -> std::path::PathBuf {
+    config_dir_with(&|key| std::env::var_os(key))
+}
+
+/// Testable core (env-map injected).
+pub fn config_dir_with(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> std::path::PathBuf {
+    if let Some(d) = env("CONNECTOME_DIR") {
+        return d.into();
+    }
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = env("APPDATA") {
+            let mut p = std::path::PathBuf::from(appdata);
+            p.push("connectome");
+            return p;
+        }
+    }
+    let home = env("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    home.join(".config/connectome")
+}

@@ -1,6 +1,7 @@
 //! connectomectl (spec §6.2): thin CLI over the daemon IPC socket.
 
 use clap::{Parser, Subcommand};
+use connectomed::ipc_transport;
 use std::io::{Read, Write};
 
 #[derive(Parser)]
@@ -50,7 +51,7 @@ fn main() {
     let req = dcbor::CBOR::from(vec![dcbor::CBOR::from(cmd_text), dcbor::CBOR::from(0u64)])
         .to_cbor_data();
 
-    let mut sock = std::os::unix::net::UnixStream::connect(&args.socket)
+    let mut sock = ipc_transport::connect(std::path::Path::new(&args.socket))
         .unwrap_or_else(|e| panic!("cannot reach daemon at {}: {e}", args.socket));
     sock.write_all(&(req.len() as u32).to_be_bytes()).unwrap();
     sock.write_all(&req).unwrap();

@@ -25,11 +25,14 @@ static PROVIDER: Once = Once::new();
 /// Install the aws-lc-rs provider as rustls' process default (idempotent),
 /// then report whether the default offers hybrid PQ group 4588
 /// X25519MLKEM768.
+///
+/// `install_default` errs when ANOTHER provider is already installed
+/// (process-wide). That is not our failure: the Once guards our own
+/// double-install, and a foreign install means someone else owns the
+/// process default — we proceed and let the handshake tell the truth.
 pub fn provider_ready() -> bool {
     PROVIDER.call_once(|| {
-        aws_lc_rs::default_provider()
-            .install_default()
-            .expect("aws-lc-rs provider install");
+        let _ = aws_lc_rs::default_provider().install_default();
     });
     aws_lc_rs::ALL_KX_GROUPS
         .iter()
@@ -42,6 +45,7 @@ pub fn provider_ready() -> bool {
 /// use only; real connections go through the identity-bound configs built
 /// elsewhere. Both endpoints bind 127.0.0.1:0.
 pub fn loopback_pair() -> (Endpoint, Endpoint) {
+    provider_ready();
     let cert =
         rcgen::generate_simple_self_signed(vec!["localhost".into()]).expect("self-signed cert");
     let cert_der = CertificateDer::from(cert.cert);
@@ -163,7 +167,7 @@ pub fn alpn_client_config() -> quinn::ClientConfig {
 pub fn server_config_for(
     secret: &connectome_crypto::signature::CompositeSecretKey,
 ) -> quinn::ServerConfig {
-    provider_ready(); // ensure the process default is installed
+    provider_ready();
     let ck = crate::cert::self_signed(secret, 24 * 365);
     let cert = ck.end_entity_cert().expect("one cert").clone().into_owned();
     // The private key is the Ed25519 seed we started from (cert module's
@@ -172,23 +176,6 @@ pub fn server_config_for(
     let mut tls = RustlsServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(vec![cert], key_der)
-        .expect("server cert");
-    tls.alpn_protocols = vec![ALPN.to_vec()];
-    ServerConfig::with_crypto(Arc::new(
-        QuicServerConfig::try_from(tls).expect("server TLS 1.3 suites"),
-    ))
-}
-
-/// Server config with a throwaway self-signed cert (loopback/punch tests;
-/// identity is carried by the bind proof, not the TLS cert).
-pub fn alpn_server_config() -> quinn::ServerConfig {
-    provider_ready();
-    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).expect("self-signed");
-    let cert_der = CertificateDer::from(cert.cert);
-    let key_der = PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into());
-    let mut tls = RustlsServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(vec![cert_der], key_der)
         .expect("server cert");
     tls.alpn_protocols = vec![ALPN.to_vec()];
     ServerConfig::with_crypto(Arc::new(

@@ -1,14 +1,14 @@
 //! connectomed (spec §6.2): one daemon, several profiles, one endpoint.
 //! Config: ~/.config/connectome/config.toml; IPC: unix socket beside it.
 
-use connectomed::{config, ipc};
+use connectomed::{config, ipc, ipc_transport};
 
 use connectome_node::events::Bus;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn main() {
-    let dir = config_dir();
+    let dir = config::config_dir();
     std::fs::create_dir_all(&dir).expect("config dir");
 
     // Config: load or create a starter one.
@@ -45,16 +45,16 @@ fn main() {
         bridges: 0,
     }));
 
-    // IPC socket.
-    let sock = dir.join("connectomed.sock");
-    let _ = std::fs::remove_file(&sock);
-    let listener = std::os::unix::net::UnixListener::bind(&sock).expect("bind ipc socket");
-    eprintln!("connectomed: listening on {}", sock.display());
+    // IPC transport (UDS on unix, named pipe on windows — plan 6).
+    let server = ipc_transport::bind(&dir).expect("bind ipc transport");
+    eprintln!("connectomed: ipc listening");
 
     let _bus = Bus::new(16); // event bus for the runtime (plan polish: wire)
 
-    for stream in listener.incoming() {
-        let Ok(mut conn) = stream else { continue };
+    loop {
+        let Ok(mut conn) = server.accept() else {
+            continue;
+        };
         let state = Arc::clone(&state);
         std::thread::spawn(move || {
             use std::io::{Read, Write};
@@ -76,16 +76,6 @@ fn main() {
             let _ = conn.write_all(&reply);
         });
     }
-}
-
-fn config_dir() -> std::path::PathBuf {
-    if let Some(d) = std::env::var_os("CONNECTOME_DIR") {
-        return d.into();
-    }
-    let home = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default();
-    home.join(".config/connectome")
 }
 
 /// Shared-state constructor (kept pub for tests).
