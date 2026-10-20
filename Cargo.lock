@@ -384,11 +384,13 @@ dependencies = [
  "data-encoding",
  "ed25519-dalek",
  "getrandom 0.4.3",
+ "kuznyechik",
  "ml-dsa",
  "proptest",
  "rand_core 0.10.1",
  "sha2",
  "signature",
+ "streebog",
  "zeroize",
 ]
 
@@ -1127,6 +1129,16 @@ checksum = "2b8645470337db67b01a7f966decf7d0bafedbae74147d33e641c67a91df239f"
 dependencies = [
  "rand_core 0.6.4",
  "zeroize",
+]
+
+[[package]]
+name = "kuznyechik"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "003764d77f5f2e2a57a4d17dc6547e0595f14a3c289283c9eeaf7170d3a4ff83"
+dependencies = [
+ "cfg-if",
+ "cipher",
 ]
 
 [[package]]
@@ -1970,6 +1982,15 @@ name = "sponge-cursor"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
+
+[[package]]
+name = "streebog"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "942b8aca83a17a387b90643abe15430abd0aabc91d6db511e85827e7060746ef"
+dependencies = [
+ "digest 0.11.3",
+]
 
 [[package]]
 name = "strsim"

@@ -13,6 +13,8 @@ extern crate alloc;
 extern crate std;
 
 pub mod cryptoid;
+#[cfg(feature = "gost")]
+pub mod gost;
 pub mod hashcite;
 pub mod registry;
 pub mod signature;

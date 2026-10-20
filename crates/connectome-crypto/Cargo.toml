@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [features]
 default = ["alloc", "std"]
+gost = ["dep:kuznyechik", "dep:streebog", "dep:getrandom"]
 alloc = []
 std = ["alloc", "dep:getrandom"]
 
@@ -19,6 +20,10 @@ rand_core.workspace = true
 data-encoding = { workspace = true, features = ["alloc"] }
 zeroize.workspace = true
 getrandom = { workspace = true, optional = true }
+# GOST profile (spec §11.1): national-standard suite, feature-gated like
+# e2e — never in the default build, MCU-grade builds strip it.
+kuznyechik = { version = "0.9", optional = true }
+streebog = { version = "0.11", optional = true }
 
 [dev-dependencies]
 proptest.workspace = true
