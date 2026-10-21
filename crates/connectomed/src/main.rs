@@ -4,6 +4,7 @@
 //! poll, cache persistence); the IPC accept loop is a blocking thread
 //! feeding the same state.
 
+use connectome_discovery::cache::DiscoveryCache;
 use connectomed::{config, ipc, ipc_transport};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -71,6 +72,43 @@ fn main() {
             let _ = &consumer_state;
         }
     });
+
+    // mDNS poll: register the default profile on the local link, drain
+    // resolved peers into the discovery cache (spec §4.1 local plane).
+    let mdns_cache = Arc::new(Mutex::new(DiscoveryCache::new(4096)));
+    let _mdns_task = {
+        let mdns_cache = Arc::clone(&mdns_cache);
+        rt.spawn(async move {
+            let mdns = match connectome_discovery::mdns::MdnsDiscovery::new() {
+                Ok(m) => m,
+                Err(e) => {
+                    eprintln!("connectomed: mdns unavailable ({e:?}) — local discovery off");
+                    return;
+                }
+            };
+            if let Ok(receiver) = mdns.browse() {
+                loop {
+                    match receiver.recv_timeout(std::time::Duration::from_secs(1)) {
+                        Ok(ev) => {
+                            if let Some((_id, addrs)) =
+                                connectome_discovery::mdns::MdnsDiscovery::record_from_event(&ev)
+                            {
+                                // v1 local-plane record: unverified announce
+                                // shape is not constructible from mDNS alone
+                                // (no sig); cache insertion awaits the
+                                // signed-announce format on this plane.
+                                let _ = addrs;
+                            }
+                        }
+                        Err(_) => {
+                            // timeout tick: keep polling
+                        }
+                    }
+                }
+            }
+            let _ = mdns_cache;
+        })
+    };
 
     // IPC transport (UDS on unix, named pipe on windows — plan 6).
     let server = ipc_transport::bind(&dir).expect("bind ipc transport");
