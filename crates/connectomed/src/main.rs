@@ -5,6 +5,7 @@
 //! feeding the same state.
 
 use connectome_discovery::cache::DiscoveryCache;
+use connectome_node::endpoint::ProfileRuntime;
 use connectomed::{config, ipc, ipc_transport};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -31,14 +32,19 @@ fn main() {
     };
 
     // Profiles: load existing seeds; create "default" on first run.
+    // Each profile gets a live listening endpoint (plan-5 completion).
     let mut tiers: HashMap<String, String> = HashMap::new();
+    let mut runtimes: Vec<(String, Arc<ProfileRuntime>)> = Vec::new();
     for name in cfg.profiles.keys() {
         let seed = dir.join(format!("{name}.seed"));
         if !seed.exists() {
             connectome_node::profile::Profile::create(name, &dir).expect("create profile");
         }
-        let _p = connectome_node::profile::Profile::load(name, &dir).expect("load profile");
+        let profile = connectome_node::profile::Profile::load(name, &dir).expect("load profile");
+        let port = cfg.listen_port.unwrap_or(0);
+        let (rt, _endpoint) = ProfileRuntime::bind(profile, port).expect("bind profile endpoint");
         tiers.insert(name.clone(), "open".to_string());
+        runtimes.push((name.clone(), Arc::new(rt)));
     }
 
     // Publish queue: IPC threads push, the tokio task consumes.
@@ -49,6 +55,7 @@ fn main() {
         topics: Vec::new(),
         bridges: 0,
         publish_tx: Some(publish_tx),
+        runtimes: runtimes.into_iter().collect(),
     }));
 
     // Tokio context for the daemon loops.

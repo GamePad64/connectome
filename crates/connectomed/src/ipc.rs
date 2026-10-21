@@ -6,6 +6,7 @@
 //! [`PublishRequest`] into the state's channel; the daemon's tokio task
 //! performs it. This keeps `handle` synchronous and total.
 
+use connectome_node::endpoint::ProfileRuntime;
 use dcbor::CBOR;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,8 @@ pub struct DaemonState {
     pub bridges: usize,
     /// Publish dispatch queue; `None` in tests that don't exercise it.
     pub publish_tx: Option<tokio::sync::mpsc::UnboundedSender<PublishRequest>>,
+    /// Live profile runtimes (real peer counts).
+    pub runtimes: Vec<(String, Arc<ProfileRuntime>)>,
 }
 
 /// Shared handle for the socket threads.
@@ -76,11 +79,13 @@ fn dispatch(state: &DaemonState, request_bytes: &[u8]) -> CBOR {
             ok(CBOR::from(m))
         }
         "peers" => {
-            // v1: peer list lives in the runtime's session tables; the
-            // daemon exposes the count per profile (names in v2 IPC).
+            // Real counts from the live profile runtimes.
             let mut m = dcbor::Map::new();
-            for name in state.profiles.keys() {
-                m.insert(CBOR::from(name.as_str()), CBOR::from(0u64));
+            for (name, rt) in &state.runtimes {
+                m.insert(
+                    CBOR::from(name.as_str()),
+                    CBOR::from(rt.session_count() as u64),
+                );
             }
             ok(CBOR::from(m))
         }
