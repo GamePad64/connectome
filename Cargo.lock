@@ -468,6 +468,7 @@ dependencies = [
 name = "connectome-relay"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "connectome-crypto",
  "connectome-discovery",
  "connectome-frame",
