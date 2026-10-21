@@ -3,16 +3,18 @@
 
 use connectomed::ipc::DaemonState;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-fn state() -> DaemonState {
+fn state() -> Arc<Mutex<DaemonState>> {
     let mut profiles = HashMap::new();
     profiles.insert("work".to_string(), "static".to_string());
     profiles.insert("personal".to_string(), "open".to_string());
-    DaemonState {
+    Arc::new(Mutex::new(DaemonState {
         profiles,
         topics: vec!["chat/1".to_string()],
         bridges: 3,
-    }
+        publish_tx: None,
+    }))
 }
 
 fn decode(bytes: Vec<u8>) -> dcbor::CBOR {
