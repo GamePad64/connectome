@@ -182,11 +182,47 @@ async fn relayed_session_e2e_keys_match_and_carry_bytes() {
     assert_eq!(keys_a.recv, keys_b.send);
     assert!(!keys_a.pq && !keys_b.pq, "classical-only flagged");
 
-    // Payload over the spliced pipe (raw bytes; AEAD application is
-    // plan 5 — here we pin the pipe itself carries bytes intact).
-    a_tx.write_all(b"payload-over-relay").await.unwrap();
-    drop(a_tx);
-    let mut payload_buf = vec![0u8; b"payload-over-relay".len()];
-    b_rx.read_exact(&mut payload_buf).await.unwrap();
-    assert_eq!(payload_buf, b"payload-over-relay");
+    // --- AEAD over the spliced pipe (spec §8.3 closed): every chunk is
+    // sealed with the directional e2e keys; the relay sees only
+    // [nonce | ciphertext+tag], never plaintext (Review Focus 4 fully
+    // closed: keys verified, THEN used).
+    use connectome_relay::secure::{SecureReader, SecureWriter};
+
+    let mut b_reader = SecureReader::new(b_rx, &keys_b.recv);
+
+    // Tamper first: a chunk sealed with a WRONG key (simulating a relay
+    // injecting/mutating) must fail B's open with Protocol — plaintext
+    // never materializes.
+    let wrong_key = [0xEE; 32];
+    let mut evil_writer = SecureWriter::new(&mut a_tx, &wrong_key);
+    evil_writer
+        .send_chunk(b"forged")
+        .await
+        .expect("forge writes bytes");
+    let r = b_reader.recv_chunk(1024 * 1024).await;
+    assert!(
+        matches!(r, Err(connectome_session::cert::SessionError::Protocol)),
+        "forged chunk ⇒ Protocol, never plaintext"
+    );
+
+    // Honest path: seal with the directional e2e key, roundtrip intact.
+    let payload = b"secret-payload-over-relay".repeat(100);
+    let mut a_writer = SecureWriter::new(&mut a_tx, &keys_a.send);
+    a_writer.send_chunk(&payload).await.expect("seal+send");
+    a_writer.shutdown().await.expect("shutdown");
+    let got = b_reader
+        .recv_chunk(1024 * 1024)
+        .await
+        .expect("open sealed chunk");
+    assert_eq!(got, payload, "AEAD roundtrip intact");
+
+    // Reverse direction sanity: B → A sealed roundtrip.
+    let mut b_writer = SecureWriter::new(&mut b_tx, &keys_b.send);
+    let mut a_reader = SecureReader::new(a_rx, &keys_a.recv);
+    b_writer
+        .send_chunk(b"reply")
+        .await
+        .expect("seal+send reply");
+    let back = a_reader.recv_chunk(1024 * 1024).await.expect("open reply");
+    assert_eq!(back, b"reply");
 }

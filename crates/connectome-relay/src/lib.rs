@@ -8,3 +8,4 @@ pub mod control;
 pub mod datagrams;
 pub mod policy;
 pub mod relayed;
+pub mod secure;
