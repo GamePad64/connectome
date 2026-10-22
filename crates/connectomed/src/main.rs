@@ -6,6 +6,7 @@
 
 use connectome_discovery::cache::DiscoveryCache;
 use connectome_node::endpoint::ProfileRuntime;
+use connectome_node::events::Bus;
 use connectomed::{config, ipc, ipc_transport};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,7 @@ fn main() {
     // Each profile gets a live listening endpoint (plan-5 completion).
     let mut tiers: HashMap<String, String> = HashMap::new();
     let mut runtimes: Vec<(String, Arc<ProfileRuntime>)> = Vec::new();
+    let mut endpoints: Vec<(quinn::Endpoint, Arc<ProfileRuntime>)> = Vec::new();
     for name in cfg.profiles.keys() {
         let seed = dir.join(format!("{name}.seed"));
         if !seed.exists() {
@@ -42,10 +44,18 @@ fn main() {
         }
         let profile = connectome_node::profile::Profile::load(name, &dir).expect("load profile");
         let port = cfg.listen_port.unwrap_or(0);
-        let (rt, _endpoint) = ProfileRuntime::bind(profile, port).expect("bind profile endpoint");
+        let (rt, endpoint) = ProfileRuntime::bind(profile, port).expect("bind profile endpoint");
+        let rt = Arc::new(rt);
         tiers.insert(name.clone(), "open".to_string());
-        runtimes.push((name.clone(), Arc::new(rt)));
+        runtimes.push((name.clone(), Arc::clone(&rt)));
+        endpoints.push((endpoint, Arc::clone(&rt)));
     }
+
+    let rt_tokio = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let bus = Arc::new(Bus::new(16));
 
     // Publish queue: IPC threads push, the tokio task consumes.
     let (publish_tx, publish_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -58,16 +68,10 @@ fn main() {
         runtimes: runtimes.into_iter().collect(),
     }));
 
-    // Tokio context for the daemon loops.
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-
     // Publish consumer: drains IPC-queued publishes (v1: logs + counts;
     // the GossipHandle wiring lands when the node endpoint joins).
     let consumer_state = Arc::clone(&state);
-    rt.spawn(async move {
+    rt_tokio.spawn(async move {
         let mut rx = publish_rx;
         while let Some(req) = rx.recv().await {
             eprintln!(
@@ -80,12 +84,18 @@ fn main() {
         }
     });
 
+    // Accept loops: one per profile endpoint (bind-proof sessions into
+    // the profile's session table, PeerUp on the bus).
+    for (endpoint, rt) in endpoints {
+        rt.spawn_accept_loop(endpoint, &bus);
+    }
+
     // mDNS poll: register the default profile on the local link, drain
     // resolved peers into the discovery cache (spec §4.1 local plane).
     let mdns_cache = Arc::new(Mutex::new(DiscoveryCache::new(4096)));
     let _mdns_task = {
         let mdns_cache = Arc::clone(&mdns_cache);
-        rt.spawn(async move {
+        rt_tokio.spawn(async move {
             let mdns = match connectome_discovery::mdns::MdnsDiscovery::new() {
                 Ok(m) => m,
                 Err(e) => {
@@ -155,6 +165,7 @@ fn main() {
     // shutdown (SIGTERM handler) is a v2 polish — the cache persistence
     // runs on the control-C path via the OS default for now.
     let _ = ipc_thread.join();
-    let _ = rt;
     let _ = cfg;
+    // Keep the tokio runtime alive for process lifetime (daemon runs
+    // until killed; graceful SIGTERM handling is v2).
 }

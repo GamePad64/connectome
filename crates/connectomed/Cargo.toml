@@ -22,6 +22,7 @@ connectome-node = { path = "../connectome-node" }
 connectome-session = { path = "../connectome-session" }
 dcbor.workspace = true
 tokio.workspace = true
+quinn.workspace = true
 clap = { version = "4", features = ["derive"] }
 toml = "0.8"
 serde = { version = "1", features = ["derive"] }
