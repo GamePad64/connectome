@@ -9,6 +9,7 @@ use connectome_gossip::handle::PeerSource;
 use connectome_gossip::handle::{GossipConfig, GossipHandle};
 use connectome_node::endpoint::ProfileRuntime;
 use connectome_node::events::Bus;
+use connectome_node::runtime;
 use connectomed::{config, ipc, ipc_transport};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -200,11 +201,52 @@ fn main() {
         }
     });
 
-    // Block main on a minimal wait; daemon runs until killed. Graceful
-    // shutdown (SIGTERM handler) is a v2 polish — the cache persistence
-    // runs on the control-C path via the OS default for now.
+    // Graceful shutdown (spec §6.1): SIGINT/SIGTERM → persist each
+    // profile's discovery cache, then exit. The OS default (immediate
+    // kill) no longer loses cache data.
+    let shutdown = Arc::new(tokio::sync::Notify::new());
+    {
+        let shutdown = Arc::clone(&shutdown);
+        rt_tokio.spawn(async move {
+            let sigint = tokio::signal::ctrl_c();
+            #[cfg(unix)]
+            {
+                let mut term =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                        .expect("SIGTERM handler");
+                tokio::select! {
+                    _ = sigint => {}
+                    _ = term.recv() => {}
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                sigint.await.ok();
+            }
+            eprintln!("connectomed: shutting down, persisting caches…");
+            shutdown.notify_one();
+        });
+    }
+
+    // Persist on shutdown notification (v1: persist-once; the runtimes
+    // keep running until process exit — sessions die with the process).
+    {
+        let shutdown = Arc::clone(&shutdown);
+        let runtimes_ref = runtimes.clone();
+        let dir_ref = dir.clone();
+        rt_tokio.spawn(async move {
+            shutdown.notified().await;
+            for (name, rt) in &runtimes_ref {
+                let path = dir_ref.join(format!("{name}.cache.bin"));
+                match runtime::persist_cache(&rt.profile.cache, &path) {
+                    Ok(()) => eprintln!("connectomed: cache persisted for {name}"),
+                    Err(e) => eprintln!("connectomed: cache persist failed for {name}: {e}"),
+                }
+            }
+            std::process::exit(0);
+        });
+    }
+
     let _ = ipc_thread.join();
     let _ = cfg;
-    // Keep the tokio runtime alive for process lifetime (daemon runs
-    // until killed; graceful SIGTERM handling is v2).
 }
