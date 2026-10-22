@@ -33,6 +33,9 @@ pub struct DaemonState {
     pub publish_tx: Option<tokio::sync::mpsc::UnboundedSender<PublishRequest>>,
     /// Live profile runtimes (real peer counts).
     pub runtimes: Vec<(String, Arc<ProfileRuntime>)>,
+    /// Subscribed topic names mirrored for IPC (gossip handle owns the
+    /// real subscriptions).
+    pub subscribed: Vec<String>,
 }
 
 /// Shared handle for the socket threads.

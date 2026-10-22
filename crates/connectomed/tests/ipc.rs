@@ -14,6 +14,7 @@ fn state() -> Arc<Mutex<DaemonState>> {
         topics: vec!["chat/1".to_string()],
         bridges: 3,
         publish_tx: None,
+        subscribed: Vec::new(),
         runtimes: Vec::new(),
     }))
 }

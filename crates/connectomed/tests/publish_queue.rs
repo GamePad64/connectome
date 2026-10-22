@@ -15,6 +15,7 @@ fn state_with_queue(
         topics: vec![],
         bridges: 0,
         publish_tx: Some(tx),
+        subscribed: Vec::new(),
         runtimes: Vec::new(),
     }))
 }

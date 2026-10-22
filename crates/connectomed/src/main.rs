@@ -5,6 +5,8 @@
 //! feeding the same state.
 
 use connectome_discovery::cache::DiscoveryCache;
+use connectome_gossip::handle::PeerSource;
+use connectome_gossip::handle::{GossipConfig, GossipHandle};
 use connectome_node::endpoint::ProfileRuntime;
 use connectome_node::events::Bus;
 use connectomed::{config, ipc, ipc_transport};
@@ -65,23 +67,60 @@ fn main() {
         topics: Vec::new(),
         bridges: 0,
         publish_tx: Some(publish_tx),
-        runtimes: runtimes.into_iter().collect(),
+        runtimes: runtimes.clone(),
+        subscribed: Vec::new(),
     }));
 
-    // Publish consumer: drains IPC-queued publishes (v1: logs + counts;
-    // the GossipHandle wiring lands when the node endpoint joins).
-    let consumer_state = Arc::clone(&state);
-    rt_tokio.spawn(async move {
-        let mut rx = publish_rx;
-        while let Some(req) = rx.recv().await {
-            eprintln!(
-                "connectomed: publish queued (profile={}, topic={}, {} bytes)",
-                req.profile,
-                req.topic,
-                req.payload.len()
-            );
-            let _ = &consumer_state;
+    // Gossip ingest loop (v1: default profile's runtime). The ingest
+    // task OWNS the GossipHandle — no locking; IPC publish requests
+    // arrive via the queue and are executed inside the same task.
+    // Secret snapshot: the first profile's key signs local publishes.
+    let _gossip_task: Option<tokio::task::JoinHandle<()>> = runtimes.first().map(|(_, rt)| {
+        struct RuntimePeers(Arc<ProfileRuntime>);
+        impl PeerSource for RuntimePeers {
+            fn peers(&self) -> Vec<connectome_session::session::SessionHandle> {
+                self.0
+                    .peer_ids()
+                    .iter()
+                    .filter_map(|id| self.0.session_get(id))
+                    .collect()
+            }
         }
+        let peers_src = Arc::clone(rt);
+        let rt_for_pub = Arc::clone(rt);
+        let mut rx = publish_rx;
+        rt_tokio.spawn(async move {
+            let mut gossip =
+                GossipHandle::new(Box::new(RuntimePeers(peers_src)), GossipConfig::default());
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {
+                        // Ingest cycle: one framed read per live peer.
+                        let peers = gossip.peers_snapshot();
+                        for peer in peers {
+                            let _ = gossip.ingest_from(&peer).await;
+                        }
+                    }
+                    Some(req) = rx.recv() => {
+                        let topic = connectome_gossip::topic::TopicId::from_description(
+                            &req.topic, 1,
+                        );
+                        // v1: the gossip handle signs with the FIRST
+                        // profile's key; requests naming other profiles
+                        // are rejected (multi-profile gossip = plan polish).
+                        if req.profile == rt_for_pub.profile.name {
+                            gossip.publish(&topic, &req.payload, &rt_for_pub.profile.secret);
+                        } else {
+                            eprintln!(
+                                "connectomed: publish for non-default profile {}",
+                                req.profile
+                            );
+                        }
+                    }
+                }
+            }
+        })
     });
 
     // Accept loops: one per profile endpoint (bind-proof sessions into

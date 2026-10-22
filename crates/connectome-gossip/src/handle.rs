@@ -83,6 +83,11 @@ impl GossipHandle {
         self.accept_local(e);
     }
 
+    /// Snapshot of live peers (daemon's ingest cycle uses this).
+    pub fn peers_snapshot(&self) -> Vec<SessionHandle> {
+        self.peers.peers()
+    }
+
     /// Flush the outgoing queue: write each queued event down its peer's
     /// session stream (u32 BE length + event bytes, the plan-2 frame).
     pub async fn flush_outgoing(&mut self) {
