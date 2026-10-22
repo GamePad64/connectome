@@ -78,3 +78,61 @@ fn cite_key(c: &HashCite) -> Vec<u8> {
     let n = c.encode(&mut triple).expect("cite fits");
     triple[..n].to_vec()
 }
+
+impl ProfileRuntime {
+    /// The accept loop (spec §6.1): every incoming QUIC connection gets a
+    /// bind-proof session; authenticated peers enter the session table
+    /// and surface on the Bus as PeerUp. One task per profile; ends when
+    /// the endpoint is dropped/closed.
+    pub fn spawn_accept_loop(
+        self: &Arc<Self>,
+        endpoint: quinn::Endpoint,
+        bus: &Arc<crate::events::Bus>,
+    ) {
+        let rt = Arc::clone(self);
+        let bus = Arc::clone(bus);
+        tokio::spawn(async move {
+            while let Some(incoming) = endpoint.accept().await {
+                let rt = Arc::clone(&rt);
+                let bus = Arc::clone(&bus);
+                tokio::spawn(async move {
+                    let secret = &rt.profile.secret;
+                    match connectome_session::session::accept(incoming, None, secret).await {
+                        Ok(handle) => {
+                            let peer = handle.peer.clone();
+                            rt.session_up(handle);
+                            let _ = bus.publish(crate::events::NodeEvent::PeerUp(peer));
+                        }
+                        Err(_) => {
+                            // Unauthenticated/malformed peer: dropped. The
+                            // discovery cache demotes are plan polish.
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /// Gossip ingest: read one GOSSIP_EVENT frame from `peer`'s stream,
+    /// decode, hand to `on_event`. Returns false when the stream closed
+    /// (peer down). The Node's loop calls this per peer with a live read
+    /// half; topic filtering and fanout live in GossipHandle.
+    pub async fn ingest_gossip_frame(
+        peer: &mut connectome_session::session::SessionHandle,
+    ) -> Option<connectome_gossip::event::Event> {
+        use tokio::io::AsyncReadExt;
+        let mut rx = peer.accept_stream().await;
+        let mut len = [0u8; 4];
+        rx.read_exact(&mut len).await.ok()?;
+        let n = u32::from_be_bytes(len) as usize;
+        if !(1..=(1024 * 1024)).contains(&n) {
+            return None;
+        }
+        let mut frame = vec![0u8; n];
+        rx.read_exact(&mut frame).await.ok()?;
+        if frame[0] != connectome_gossip::GOSSIP_EVENT {
+            return None; // unknown tag: protocol error per registry
+        }
+        connectome_gossip::event::decode(&frame[1..]).ok()
+    }
+}

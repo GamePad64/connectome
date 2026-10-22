@@ -3,6 +3,7 @@
 
 use connectome_crypto::hashcite::HashCite;
 use connectome_gossip::event::Event;
+use std::sync::Mutex;
 use tokio::sync::mpsc;
 
 /// Everything a Node can tell its subscribers.
@@ -22,23 +23,28 @@ pub enum NodeEvent {
 /// Broadcast bus: every subscriber gets every event (per-subscriber
 /// bounded queues; slow consumers drop, gossip re-delivers anyway).
 pub struct Bus {
-    subs: Vec<mpsc::UnboundedSender<NodeEvent>>,
+    subs: Mutex<Vec<mpsc::UnboundedSender<NodeEvent>>>,
 }
 
 impl Bus {
     pub fn new(_cap: usize) -> Self {
-        Self { subs: Vec::new() }
+        Self {
+            subs: Mutex::new(Vec::new()),
+        }
     }
 
     pub fn subscribe(&mut self) -> mpsc::UnboundedReceiver<NodeEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        self.subs.push(tx);
+        self.subs.lock().expect("bus subs").push(tx);
         rx
     }
 
     /// Fan out; subscribers with closed/dropped receivers are pruned.
-    pub fn publish(&mut self, e: NodeEvent) -> std::io::Result<()> {
-        self.subs.retain(|tx| tx.send(e.clone()).is_ok());
+    pub fn publish(&self, e: NodeEvent) -> std::io::Result<()> {
+        self.subs
+            .lock()
+            .expect("bus subs")
+            .retain(|tx| tx.send(e.clone()).is_ok());
         Ok(())
     }
 }
