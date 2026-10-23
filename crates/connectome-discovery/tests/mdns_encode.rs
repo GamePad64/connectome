@@ -1,7 +1,8 @@
-//! mDNS encoding tests (spec §4.1): instance-name form, roundtrip, and
-//! the unverified-freshness rule. No multicast assertions — CI-hostile.
+//! mDNS encoding tests (spec §4.1): instance-name form, roundtrip,
+//! local-plane announce shape, cert-hash TXT. No multicast — CI-hostile.
 
 use connectome_crypto::cryptoid::crypto_id;
+use connectome_crypto::hashcite::HashCite;
 use connectome_crypto::signature::generate_keypair;
 use connectome_discovery::mdns;
 use rand_core::UnwrapErr;
@@ -40,4 +41,38 @@ fn resolved_events_decode_to_unverified_records() {
         mdns::decode_instance(&garbage).is_none(),
         "unknown cite = reject"
     );
+}
+
+#[test]
+fn local_announce_is_unsigned_short_ttl() {
+    let id = HashCite::new_sha256(&[7u8; 32]);
+    let ch = HashCite::new_sha256(&[9u8; 32]);
+    let a = mdns::local_announce(
+        &id,
+        vec!["10.0.0.5:9".parse().unwrap()],
+        Some(&ch),
+        1_700_000_000,
+    );
+    assert_eq!(a.crypto_id, id);
+    assert_eq!(a.cert_hash, ch);
+    assert_eq!(a.addresses[0].to_string(), "10.0.0.5:9");
+    assert!(a.sig.entries().is_empty());
+    assert_eq!(a.ttl_secs, mdns::MDNS_TTL_SECS);
+    assert_eq!(a.signed_at, 1_700_000_000);
+}
+
+#[test]
+fn cert_hash_txt_roundtrips() {
+    let ch = HashCite::new_sha256(&[0xCD; 32]);
+    let s = mdns::encode_cert_hash_txt(&ch);
+    assert_eq!(mdns::decode_cert_hash_txt(&s).unwrap(), ch);
+    assert!(mdns::decode_cert_hash_txt("").is_none());
+    assert!(mdns::decode_cert_hash_txt("not-base32!!!").is_none());
+}
+
+#[test]
+fn local_announce_missing_cert_hash_is_zero_cite() {
+    let id = HashCite::new_sha256(&[1u8; 32]);
+    let a = mdns::local_announce(&id, vec![], None, 1_700_000_000);
+    assert_eq!(a.cert_hash, HashCite::new_sha256(&[0u8; 32]));
 }

@@ -60,12 +60,15 @@ impl DiscoveryCache {
         if a.expired(now) {
             return Err(CacheError::Expired);
         }
-        if !crate::announce::is_self_consistent(&a) {
-            return Err(CacheError::Malformed);
-        }
         let unsigned = a.sig.entries().is_empty();
         if unsigned && source != Source::Mdns {
             // Unsigned records from a signed-records source are malformed.
+            return Err(CacheError::Malformed);
+        }
+        // Option A (local plane): mDNS carries no composite pubkey, so
+        // unsigned+Mdns skips is_self_consistent. Everything else must
+        // have pubkey hashing to crypto_id (cache integrity).
+        if !(unsigned && source == Source::Mdns) && !crate::announce::is_self_consistent(&a) {
             return Err(CacheError::Malformed);
         }
 

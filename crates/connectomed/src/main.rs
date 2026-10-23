@@ -4,7 +4,7 @@
 //! poll, cache persistence); the IPC accept loop is a blocking thread
 //! feeding the same state.
 
-use connectome_discovery::cache::DiscoveryCache;
+use connectome_discovery::Source;
 use connectome_gossip::handle::PeerSource;
 use connectome_gossip::handle::{GossipConfig, GossipHandle};
 use connectome_node::endpoint::ProfileRuntime;
@@ -124,6 +124,16 @@ fn main() {
         })
     });
 
+    // Capture the default profile's listen port before endpoints move
+    // into accept loops (OS may have assigned a non-zero port).
+    let default_listen_port = runtimes.first().and_then(|(_, rt)| {
+        endpoints
+            .iter()
+            .find(|(_, r)| Arc::ptr_eq(r, rt))
+            .and_then(|(ep, _)| ep.local_addr().ok())
+            .map(|a| a.port())
+    });
+
     // Accept loops: one per profile endpoint (bind-proof sessions into
     // the profile's session table, PeerUp on the bus).
     for (endpoint, rt) in endpoints {
@@ -131,41 +141,56 @@ fn main() {
     }
 
     // mDNS poll: register the default profile on the local link, drain
-    // resolved peers into the discovery cache (spec §4.1 local plane).
-    let mdns_cache = Arc::new(Mutex::new(DiscoveryCache::new(4096)));
-    let _mdns_task = {
-        let mdns_cache = Arc::clone(&mdns_cache);
+    // resolved peers into that profile's discovery cache as unsigned
+    // Source::Mdns announces (spec §4.1 — no sig on the wire; Option A).
+    let _mdns_task = runtimes.first().map(|(name, rt)| {
+        let rt = Arc::clone(rt);
+        let default_name = name.clone();
+        let listen_port = default_listen_port.unwrap_or(0);
         rt_tokio.spawn(async move {
-            let mdns = match connectome_discovery::mdns::MdnsDiscovery::new() {
+            let mut mdns = match connectome_discovery::mdns::MdnsDiscovery::new() {
                 Ok(m) => m,
                 Err(e) => {
                     eprintln!("connectomed: mdns unavailable ({e:?}) — local discovery off");
                     return;
                 }
             };
-            if let Ok(receiver) = mdns.browse() {
-                loop {
-                    match receiver.recv_timeout(std::time::Duration::from_secs(1)) {
-                        Ok(ev) => {
-                            if let Some((_id, addrs)) =
-                                connectome_discovery::mdns::MdnsDiscovery::record_from_event(&ev)
-                            {
-                                // v1 local-plane record: unverified announce
-                                // shape is not constructible from mDNS alone
-                                // (no sig); cache insertion awaits the
-                                // signed-announce format on this plane.
-                                let _ = addrs;
+            let id = rt.crypto_id();
+            if let Err(e) = mdns.register(&id, listen_port, None) {
+                eprintln!("connectomed: mdns register failed for {default_name}: {e:?}");
+            } else {
+                eprintln!("connectomed: mdns registered {default_name} on port {listen_port}");
+            }
+            let Ok(receiver) = mdns.browse() else {
+                eprintln!("connectomed: mdns browse failed");
+                return;
+            };
+            loop {
+                match receiver.recv_timeout(std::time::Duration::from_secs(1)) {
+                    Ok(ev) => {
+                        if let Some(a) =
+                            connectome_discovery::mdns::MdnsDiscovery::record_from_event(&ev)
+                        {
+                            // Skip our own announcement.
+                            if a.crypto_id == id {
+                                continue;
                             }
+                            let now = runtime::now_secs();
+                            let _ = rt
+                                .profile
+                                .cache
+                                .lock()
+                                .expect("cache")
+                                .insert(a, Source::Mdns, now);
                         }
-                        Err(_) => {
-                            // timeout tick: keep polling
-                        }
+                    }
+                    Err(_) => {
+                        // timeout tick: keep polling
                     }
                 }
             }
-            let _ = mdns_cache;
         })
-    };
+    });
 
     // IPC transport (UDS on unix, named pipe on windows — plan 6).
     let server = ipc_transport::bind(&dir).expect("bind ipc transport");

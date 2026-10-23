@@ -78,6 +78,34 @@ fn fresh_signed_ranks_above_mdns_unverified() {
 }
 
 #[test]
+fn mdns_unsigned_inserts_without_matching_pubkey() {
+    // Option A (local plane): mDNS carries no composite pubkey; cache
+    // accepts unsigned+Mdns with a placeholder key (handshake pins later).
+    let mut c = DiscoveryCache::new(16);
+    let id = connectome_crypto::hashcite::HashCite::new_sha256(&[0xAB; 32]);
+    let a = connectome_discovery::mdns::local_announce(
+        &id,
+        vec!["127.0.0.1:4242".parse().unwrap()],
+        None,
+        1_700_000_000,
+    );
+    assert!(a.sig.entries().is_empty());
+    c.insert(a, Source::Mdns, 1_700_000_000).unwrap();
+    assert_eq!(c.lookup(&id).len(), 1);
+    // Same shape from a signed source must still be refused.
+    let a2 = connectome_discovery::mdns::local_announce(
+        &id,
+        vec!["127.0.0.1:4243".parse().unwrap()],
+        None,
+        1_700_000_000,
+    );
+    assert_eq!(
+        c.insert(a2, Source::Dht, 1_700_000_000),
+        Err(CacheError::Malformed)
+    );
+}
+
+#[test]
 fn demote_drops_a_source_entry() {
     let mut c = DiscoveryCache::new(16);
     let a = signed_announce("127.0.0.1:3");

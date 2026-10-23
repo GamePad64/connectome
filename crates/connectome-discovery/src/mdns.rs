@@ -3,21 +3,28 @@
 //! The wire carries NO signature (3.4 KiB composite doesn't fit a TXT/SRV
 //! world and the handshake validates anyway) — records decoded from mDNS
 //! are announce-shaped but *unverified*; the cache ranks them below signed
-//! ones (plan Task 2's ranking) and the session handshake pins the peer.
+//! ones and the session handshake pins the peer.
 //!
 //! Instance name: base32 (RFC 4648, no padding) of the 34-byte crypto-ID
 //! wire triple — exactly 55 chars, inside the 63-byte DNS label limit.
-//! Both textual forms derive from the same 34 bytes (spec §3.1).
+//! TXT: `v=1` and optional `ch=` base32 of the cert-hash cite (spec §4.1).
 
 use crate::Source;
-use crate::announce::Announce;
+use crate::announce::{self, Announce};
+use crate::roles::Roles;
 use connectome_crypto::hashcite::HashCite;
+use connectome_crypto::signature::{CompositePublicKey, ED_PK, MLDSA_PK};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::net::SocketAddr;
 use std::time::Duration;
 
 pub const SERVICE_TYPE: &str = "_connectome._udp.local.";
-const TXT_VERSION: &str = "v=1";
+const TXT_VERSION_KEY: &str = "v";
+const TXT_VERSION_VAL: &str = "1";
+const TXT_CERT_HASH_KEY: &str = "ch";
+
+/// Default TTL for local-plane records (seconds). Short: the link is live.
+pub const MDNS_TTL_SECS: u32 = 120;
 
 /// base32(no-pad) of the 34-byte wire triple — the mDNS instance name.
 pub fn instance_name(id: &HashCite) -> String {
@@ -35,9 +42,51 @@ pub fn decode_instance(name: &str) -> Option<HashCite> {
     HashCite::decode(bytes.as_slice()).map(|(c, _)| c).ok()
 }
 
+/// TXT value for cert-hash: base32(no-pad) of the cite wire bytes.
+pub fn encode_cert_hash_txt(ch: &HashCite) -> String {
+    let mut triple = [0u8; 66];
+    let n = ch.encode(&mut triple).expect("cite fits");
+    data_encoding::BASE32_NOPAD.encode(&triple[..n])
+}
+
+/// Inverse of [`encode_cert_hash_txt`].
+pub fn decode_cert_hash_txt(s: &str) -> Option<HashCite> {
+    let bytes = data_encoding::BASE32_NOPAD.decode(s.as_bytes()).ok()?;
+    HashCite::decode(bytes.as_slice()).map(|(c, _)| c).ok()
+}
+
+/// Build the local-plane announce shape (unsigned, placeholder pubkey).
+/// `cert_hash` missing → zero SHA-256 cite. Cache accepts this only as
+/// `Source::Mdns` (Option A).
+pub fn local_announce(
+    id: &HashCite,
+    addresses: Vec<SocketAddr>,
+    cert_hash: Option<&HashCite>,
+    now: u64,
+) -> Announce {
+    let cert_hash = cert_hash
+        .cloned()
+        .unwrap_or_else(|| HashCite::new_sha256(&[0u8; 32]));
+    Announce {
+        crypto_id: id.clone(),
+        cert_hash,
+        addresses,
+        relays: vec![],
+        roles: Roles::client(),
+        signed_at: now,
+        ttl_secs: MDNS_TTL_SECS,
+        sig: announce::empty_sig(),
+        // Placeholder: mDNS does not carry the composite pubkey. The
+        // handshake pin is the real authentication step.
+        pubkey: CompositePublicKey {
+            ed: [0u8; ED_PK],
+            mldsa: [0u8; MLDSA_PK],
+        },
+    }
+}
+
 /// The mDNS backend. `poll` drives the library's event stream into the
-/// cache — no background task in the library; the Node (plan 5) owns the
-/// loop.
+/// cache — no background task in the library; the Node owns the loop.
 pub struct MdnsDiscovery {
     daemon: ServiceDaemon,
     /// Full service name we published, to stop it on drop of the sender.
@@ -54,12 +103,23 @@ impl MdnsDiscovery {
     }
 
     /// Announce our presence: instance = our crypto-ID, port, TXT carries
-    /// the protocol version (cert-hash arrives via dsrv/DHT where a signed
-    /// record can carry it; the local link trusts the link itself).
-    pub fn register(&mut self, id: &HashCite, port: u16) -> Result<(), crate::cache::CacheError> {
+    /// protocol version and optional cert-hash cite.
+    pub fn register(
+        &mut self,
+        id: &HashCite,
+        port: u16,
+        cert_hash: Option<&HashCite>,
+    ) -> Result<(), crate::cache::CacheError> {
         let name = instance_name(id);
         let full = format!("{name}.{SERVICE_TYPE}");
-        let props = [(TXT_VERSION, "")];
+        let ch_owned = cert_hash.map(encode_cert_hash_txt);
+        let props: Vec<(&str, &str)> = match ch_owned.as_deref() {
+            Some(ch) => vec![
+                (TXT_VERSION_KEY, TXT_VERSION_VAL),
+                (TXT_CERT_HASH_KEY, ch),
+            ],
+            None => vec![(TXT_VERSION_KEY, TXT_VERSION_VAL)],
+        };
         let info = ServiceInfo::new(SERVICE_TYPE, &name, &full, "", port, &props[..])
             .map_err(|_| crate::cache::CacheError::Malformed)?;
         self.daemon
@@ -76,15 +136,11 @@ impl MdnsDiscovery {
             .map_err(|_| crate::cache::CacheError::Full)
     }
 
-    /// Drain one event batch into an announce-shaped record. Returns None
-    /// for non-Resolved events or malformed instance names.
-    pub fn record_from_event(ev: &ServiceEvent) -> Option<(HashCite, Vec<SocketAddr>)> {
+    /// Drain one Resolved event into a local-plane announce. None for
+    /// non-Resolved events or malformed instance names.
+    pub fn record_from_event(ev: &ServiceEvent) -> Option<Announce> {
         match ev {
             ServiceEvent::ServiceResolved(info) => {
-                let host = info.get_hostname().trim_end_matches(".local.");
-                // instance name is the leftmost label of the fullname
-                let full = format!("{}.{}", info.get_fullname().split('.').next()?, host);
-                let _ = full;
                 let instance = info.get_fullname().split('.').next()?;
                 let id = decode_instance(instance)?;
                 let port = info.get_port();
@@ -93,7 +149,15 @@ impl MdnsDiscovery {
                     .iter()
                     .map(|ip| SocketAddr::new(ip.to_ip_addr(), port))
                     .collect();
-                Some((id, addrs))
+                let cert_hash = info
+                    .get_properties()
+                    .get(TXT_CERT_HASH_KEY)
+                    .and_then(|p| decode_cert_hash_txt(p.val_str()));
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                Some(local_announce(&id, addrs, cert_hash.as_ref(), now))
             }
             _ => None,
         }
@@ -103,7 +167,6 @@ impl MdnsDiscovery {
     pub fn unregister(&mut self) {
         if let Some(full) = self.published.take() {
             let _ = self.daemon.unregister(&full);
-            // give the daemon a beat to say goodbye
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -117,14 +180,13 @@ impl Default for MdnsDiscovery {
 
 impl crate::Discovery for MdnsDiscovery {
     fn publish(&self, _a: &Announce) {
-        // mDNS publish is register(); identity comes from the Node's
-        // config, not from an announce record — plan 5 wires it.
+        // mDNS publish is register(); identity comes from the Node.
     }
 
     fn lookup(&self, id: &HashCite) -> Vec<(Announce, Source)> {
-        // The backend itself does not block on multicast in lookup();
-        // plan 5's Node loop drains browse() events into the cache.
-        // Returning nothing here keeps the trait total.
+        // Backend does not block on multicast in lookup(); the Node loop
+        // drains browse() into the cache. Returning nothing keeps the
+        // trait total.
         let _ = id;
         Vec::new()
     }
