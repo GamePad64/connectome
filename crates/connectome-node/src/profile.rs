@@ -7,12 +7,15 @@ use connectome_crypto::hashcite::HashCite;
 use connectome_crypto::seedfile;
 use connectome_crypto::signature::CompositeSecretKey;
 use connectome_discovery::cache::DiscoveryCache;
+use std::sync::Mutex;
 
 /// One trust domain.
 pub struct Profile {
     pub name: String,
     pub secret: CompositeSecretKey,
-    pub cache: DiscoveryCache,
+    /// Ranked discovery cache (spec §4.1). Interior mutability so accept /
+    /// dial tasks can demote without owning `&mut Profile`.
+    pub cache: Mutex<DiscoveryCache>,
 }
 
 impl Profile {
@@ -23,7 +26,7 @@ impl Profile {
         Ok(Self {
             name: name.to_string(),
             secret,
-            cache: DiscoveryCache::default(),
+            cache: Mutex::new(DiscoveryCache::default()),
         })
     }
 
@@ -33,7 +36,7 @@ impl Profile {
         Ok(Self {
             name: name.to_string(),
             secret,
-            cache: DiscoveryCache::default(),
+            cache: Mutex::new(DiscoveryCache::default()),
         })
     }
 

@@ -238,7 +238,8 @@ fn main() {
             shutdown.notified().await;
             for (name, rt) in &runtimes_ref {
                 let path = dir_ref.join(format!("{name}.cache.bin"));
-                match runtime::persist_cache(&rt.profile.cache, &path) {
+                let guard = rt.profile.cache.lock().expect("cache");
+                match runtime::persist_cache(&guard, &path) {
                     Ok(()) => eprintln!("connectomed: cache persisted for {name}"),
                     Err(e) => eprintln!("connectomed: cache persist failed for {name}: {e}"),
                 }

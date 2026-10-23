@@ -91,6 +91,12 @@ impl SessionHandle {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+
+    /// Resolves when the underlying QUIC connection closes (local or remote).
+    /// Used by the node to publish PeerDown and clear the session table.
+    pub async fn closed(&self) {
+        let _ = self.conn.closed().await;
+    }
 }
 
 /// 32 bytes of TLS-exporter transcript binding (spec §3.4 mode (ii)).

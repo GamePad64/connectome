@@ -517,6 +517,7 @@ dependencies = [
  "connectome-session",
  "dcbor",
  "getrandom 0.4.3",
+ "quinn",
  "rand_core 0.10.1",
  "serde",
  "tokio",

@@ -1,9 +1,11 @@
 //! ProfileRuntime (spec §6.1, plan-5 completion): a listening endpoint
 //! bound to one profile's certificate + the live session table + an
-//! accept loop feeding both.
+//! accept loop feeding both. PeerDown on connection close; failed dials
+//! demote the discovery source (strict — PeerDown never touches cache).
 
 use crate::profile::Profile;
 use connectome_crypto::hashcite::HashCite;
+use connectome_discovery::Source;
 use connectome_session::session::SessionHandle;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -42,6 +44,16 @@ impl ProfileRuntime {
         self.sessions.lock().expect("sessions").insert(key, handle);
     }
 
+    /// Remove the session to `id`. Returns true if it was present.
+    /// Used by the connection-close watcher (PeerDown only when true).
+    pub fn session_down(&self, id: &HashCite) -> bool {
+        self.sessions
+            .lock()
+            .expect("sessions")
+            .remove(&cite_key(id))
+            .is_some()
+    }
+
     /// Take (remove) the session to `id` — for gossip ingest loops.
     pub fn session_take(&self, id: &HashCite) -> Option<SessionHandle> {
         self.sessions
@@ -69,6 +81,31 @@ impl ProfileRuntime {
             .keys()
             .filter_map(|k| HashCite::decode(k).ok().map(|(c, _)| c))
             .collect()
+    }
+
+    /// A dial to `id` via `source` failed: demote that source's cache
+    /// entries (spec §4.1). Does not publish PeerDown — there was no live
+    /// session. PeerDown never calls this (strict demote policy).
+    pub fn dial_failed(&self, id: &HashCite, source: Source) {
+        self.profile
+            .cache
+            .lock()
+            .expect("cache")
+            .demote(id, source);
+    }
+
+    /// Watch `handle`'s QUIC connection; on close, remove from the table
+    /// and publish PeerDown only if the entry was still present (avoids
+    /// a double event after session_take).
+    pub fn watch_session(self: &Arc<Self>, handle: SessionHandle, bus: Arc<crate::events::Bus>) {
+        let rt = Arc::clone(self);
+        tokio::spawn(async move {
+            let peer = handle.peer.clone();
+            handle.closed().await;
+            if rt.session_down(&peer) {
+                let _ = bus.publish(crate::events::NodeEvent::PeerDown(peer));
+            }
+        });
     }
 }
 
@@ -100,12 +137,14 @@ impl ProfileRuntime {
                     match connectome_session::session::accept(incoming, None, secret).await {
                         Ok(handle) => {
                             let peer = handle.peer.clone();
-                            rt.session_up(handle);
+                            rt.session_up(handle.clone());
                             let _ = bus.publish(crate::events::NodeEvent::PeerUp(peer));
+                            // PeerDown on close; cache untouched (strict).
+                            rt.watch_session(handle, Arc::clone(&bus));
                         }
                         Err(_) => {
-                            // Unauthenticated/malformed peer: dropped. The
-                            // discovery cache demotes are plan polish.
+                            // Unauthenticated/malformed peer: dropped.
+                            // No source to demote on the accept path.
                         }
                     }
                 });
