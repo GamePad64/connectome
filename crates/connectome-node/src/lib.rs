@@ -5,5 +5,6 @@ pub mod dial;
 pub mod endpoint;
 pub mod events;
 pub mod profile;
+pub mod px_wire;
 pub mod relay_role;
 pub mod runtime;

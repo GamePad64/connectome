@@ -137,6 +137,10 @@ where
     P: RelayPolicy + Send + Sync + 'static,
 {
     let frame = read_frame(&mut a_rx).await?;
+    // Demux: PX requests share the same accept_bi loop (plan 7 Task 4).
+    if frame.first() == Some(&crate::px_wire::PX_REQ) {
+        return crate::px_wire::answer_px_request(rt, a_tx, &frame[1..]).await;
+    }
     match ControlMsg::decode(&frame)? {
         ControlMsg::Connect { target } => {
             bridge_connect(rt, from, target, a_tx, a_rx, stats, policy, bridges).await

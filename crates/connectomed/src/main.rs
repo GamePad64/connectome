@@ -9,6 +9,7 @@ use connectome_gossip::handle::PeerSource;
 use connectome_gossip::handle::{GossipConfig, GossipHandle};
 use connectome_node::endpoint::ProfileRuntime;
 use connectome_node::events::Bus;
+use connectome_node::px_wire;
 use connectome_node::relay_role::{self, BridgeStats};
 use connectome_node::runtime;
 use connectomed::{config, ipc, ipc_transport};
@@ -142,8 +143,34 @@ fn main() {
     if cfg.relay
         && let Some((_, rt)) = runtimes.first()
     {
+        // Relay accept_bi loop also demuxes PX_REQ (see relay_role).
         relay_role::spawn_relay_role(Arc::clone(rt), Arc::clone(&bridge_stats));
         eprintln!("connectomed: relay role enabled on default profile");
+    }
+    // PX tick + responders on every profile. When relay is on, the relay
+    // loop already answers PX_REQ; spawn_px still runs the periodic request
+    // half and a second accept is harmless only if relay is off — so skip
+    // the full spawn when relay owns accept_bi, and run request-only… for
+    // v1 simplicity always spawn_px: dual accept_bi races, so only spawn
+    // when relay is off; when relay is on, still need the requester half.
+    for (_, rt) in &runtimes {
+        if cfg.relay {
+            // Requester-only: poll peers and px_exchange (responders via relay demux).
+            let rt = Arc::clone(rt);
+            rt_tokio.spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+                loop {
+                    tick.tick().await;
+                    for peer_id in rt.peer_ids() {
+                        if let Some(handle) = rt.session_get(&peer_id) {
+                            let _ = px_wire::px_exchange(&rt, &handle, px_wire::DEFAULT_WANT).await;
+                        }
+                    }
+                }
+            });
+        } else {
+            px_wire::spawn_px(Arc::clone(rt));
+        }
     }
     // Mirror active bridge count into DaemonState for relay-status IPC.
     {
