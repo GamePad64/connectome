@@ -10,6 +10,10 @@ pub struct Config {
     pub profiles: HashMap<String, String>,
     #[serde(default)]
     pub listen_port: Option<u16>,
+    /// When true, the default profile runs the relay-role accept/bridge loop
+    /// (spec §8, plan 7 Task 3). Default off so plain clients stay quiet.
+    #[serde(default)]
+    pub relay: bool,
 }
 
 pub fn parse(text: &str) -> Result<Config, toml::de::Error> {

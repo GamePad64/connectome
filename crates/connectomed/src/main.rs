@@ -9,6 +9,7 @@ use connectome_gossip::handle::PeerSource;
 use connectome_gossip::handle::{GossipConfig, GossipHandle};
 use connectome_node::endpoint::ProfileRuntime;
 use connectome_node::events::Bus;
+use connectome_node::relay_role::{self, BridgeStats};
 use connectome_node::runtime;
 use connectomed::{config, ipc, ipc_transport};
 use std::collections::HashMap;
@@ -29,6 +30,7 @@ fn main() {
         let starter = config::Config {
             profiles,
             listen_port: None,
+            relay: false,
         };
         std::fs::write(&cfg_path, config::to_string(&starter).expect("serialize"))
             .expect("write config");
@@ -132,6 +134,31 @@ fn main() {
     // the profile's session table, PeerUp on the bus).
     for (_, rt) in &runtimes {
         rt.spawn_accept_loop(&bus);
+    }
+
+    // Relay role (plan 7 Task 3): when config.relay, the default profile
+    // accepts RelayConnect and splices bridges; BridgeStats feeds IPC.
+    let bridge_stats = Arc::new(BridgeStats::new());
+    if cfg.relay
+        && let Some((_, rt)) = runtimes.first()
+    {
+        relay_role::spawn_relay_role(Arc::clone(rt), Arc::clone(&bridge_stats));
+        eprintln!("connectomed: relay role enabled on default profile");
+    }
+    // Mirror active bridge count into DaemonState for relay-status IPC.
+    {
+        let state = Arc::clone(&state);
+        let stats = Arc::clone(&bridge_stats);
+        rt_tokio.spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+            loop {
+                tick.tick().await;
+                let n = stats.active.load(std::sync::atomic::Ordering::Relaxed);
+                if let Ok(mut g) = state.lock() {
+                    g.bridges = n;
+                }
+            }
+        });
     }
 
     // mDNS poll: register the default profile on the local link, drain
