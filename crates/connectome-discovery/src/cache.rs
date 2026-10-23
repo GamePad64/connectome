@@ -104,6 +104,15 @@ impl DiscoveryCache {
     /// All live entries for `id`, best first: signed (fresher first) above
     /// unsigned mDNS records.
     pub fn lookup(&self, id: &HashCite) -> Vec<&Announce> {
+        self.lookup_with_source(id)
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect()
+    }
+
+    /// Ranked lookup carrying the discovery `Source` of each hit (for dial
+    /// demotion on failure — spec §4.1 / plan 7).
+    pub fn lookup_with_source(&self, id: &HashCite) -> Vec<(&Announce, Source)> {
         let mut hits: Vec<&Entry> = self
             .entries
             .get(id.digest_bytes())
@@ -116,7 +125,7 @@ impl DiscoveryCache {
             xs.cmp(&ys)
                 .then_with(|| y.announce.signed_at.cmp(&x.announce.signed_at))
         });
-        hits.into_iter().map(|e| &e.announce).collect()
+        hits.into_iter().map(|e| (&e.announce, e.source)).collect()
     }
 
     /// A dial to this source failed: drop its entries for `id` (spec §4.1

@@ -39,7 +39,6 @@ fn main() {
     // Each profile gets a live listening endpoint (plan-5 completion).
     let mut tiers: HashMap<String, String> = HashMap::new();
     let mut runtimes: Vec<(String, Arc<ProfileRuntime>)> = Vec::new();
-    let mut endpoints: Vec<(quinn::Endpoint, Arc<ProfileRuntime>)> = Vec::new();
     for name in cfg.profiles.keys() {
         let seed = dir.join(format!("{name}.seed"));
         if !seed.exists() {
@@ -47,11 +46,10 @@ fn main() {
         }
         let profile = connectome_node::profile::Profile::load(name, &dir).expect("load profile");
         let port = cfg.listen_port.unwrap_or(0);
-        let (rt, endpoint) = ProfileRuntime::bind(profile, port).expect("bind profile endpoint");
+        let rt = ProfileRuntime::bind(profile, port).expect("bind profile endpoint");
         let rt = Arc::new(rt);
         tiers.insert(name.clone(), "open".to_string());
         runtimes.push((name.clone(), Arc::clone(&rt)));
-        endpoints.push((endpoint, Arc::clone(&rt)));
     }
 
     let rt_tokio = tokio::runtime::Builder::new_multi_thread()
@@ -124,20 +122,16 @@ fn main() {
         })
     });
 
-    // Capture the default profile's listen port before endpoints move
-    // into accept loops (OS may have assigned a non-zero port).
-    let default_listen_port = runtimes.first().and_then(|(_, rt)| {
-        endpoints
-            .iter()
-            .find(|(_, r)| Arc::ptr_eq(r, rt))
-            .and_then(|(ep, _)| ep.local_addr().ok())
-            .map(|a| a.port())
-    });
+    // Capture the default profile's listen port (OS may have assigned it).
+    let default_listen_port = runtimes
+        .first()
+        .and_then(|(_, rt)| rt.local_addr().ok())
+        .map(|a| a.port());
 
     // Accept loops: one per profile endpoint (bind-proof sessions into
     // the profile's session table, PeerUp on the bus).
-    for (endpoint, rt) in endpoints {
-        rt.spawn_accept_loop(endpoint, &bus);
+    for (_, rt) in &runtimes {
+        rt.spawn_accept_loop(&bus);
     }
 
     // mDNS poll: register the default profile on the local link, drain
@@ -176,12 +170,11 @@ fn main() {
                                 continue;
                             }
                             let now = runtime::now_secs();
-                            let _ = rt
-                                .profile
-                                .cache
-                                .lock()
-                                .expect("cache")
-                                .insert(a, Source::Mdns, now);
+                            let _ = rt.profile.cache.lock().expect("cache").insert(
+                                a,
+                                Source::Mdns,
+                                now,
+                            );
                         }
                     }
                     Err(_) => {

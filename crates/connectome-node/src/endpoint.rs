@@ -2,6 +2,7 @@
 //! bound to one profile's certificate + the live session table + an
 //! accept loop feeding both. PeerDown on connection close; failed dials
 //! demote the discovery source (strict — PeerDown never touches cache).
+//! Outbound dial lives in `crate::dial`.
 
 use crate::profile::Profile;
 use connectome_crypto::hashcite::HashCite;
@@ -15,30 +16,45 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub struct ProfileRuntime {
     pub profile: Arc<Profile>,
+    /// Shared with accept + dial (one UDP socket per profile, v1 trade).
+    endpoint: quinn::Endpoint,
     sessions: Arc<Mutex<HashMap<Vec<u8>, SessionHandle>>>,
 }
 
 impl ProfileRuntime {
-    /// Bind a listening endpoint for this profile.
-    pub fn bind(profile: Profile, port: u16) -> Result<(Self, quinn::Endpoint), std::io::Error> {
-        let endpoint = quinn::Endpoint::server(
+    /// Bind a listening endpoint for this profile. The Endpoint is kept
+    /// inside the runtime so accept and dial share one socket.
+    pub fn bind(profile: Profile, port: u16) -> Result<Self, std::io::Error> {
+        let mut endpoint = quinn::Endpoint::server(
             connectome_session::tls::server_config_for(&profile.secret),
             std::net::SocketAddr::from(([0, 0, 0, 0], port)),
         )?;
-        Ok((
-            Self {
-                profile: Arc::new(profile),
-                sessions: Arc::new(Mutex::new(HashMap::new())),
-            },
+        // Client dials need a crypto provider + default client config on
+        // the same endpoint (quinn reuses the socket for outbound).
+        // Per-peer pin is applied in session::connect via connect_with.
+        endpoint.set_default_client_config(connectome_session::tls::alpn_client_config());
+        Ok(Self {
+            profile: Arc::new(profile),
             endpoint,
-        ))
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+        })
+    }
+
+    /// Borrow the shared endpoint (dial / local_addr).
+    pub fn endpoint(&self) -> &quinn::Endpoint {
+        &self.endpoint
+    }
+
+    /// Local listen address (for announce / mDNS register).
+    pub fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+        self.endpoint.local_addr()
     }
 
     pub fn crypto_id(&self) -> HashCite {
         self.profile.crypto_id()
     }
 
-    /// Record an authenticated session (accept path).
+    /// Record an authenticated session (accept / dial path).
     pub fn session_up(&self, handle: SessionHandle) {
         let key = cite_key(&handle.peer);
         self.sessions.lock().expect("sessions").insert(key, handle);
@@ -87,11 +103,7 @@ impl ProfileRuntime {
     /// entries (spec §4.1). Does not publish PeerDown — there was no live
     /// session. PeerDown never calls this (strict demote policy).
     pub fn dial_failed(&self, id: &HashCite, source: Source) {
-        self.profile
-            .cache
-            .lock()
-            .expect("cache")
-            .demote(id, source);
+        self.profile.cache.lock().expect("cache").demote(id, source);
     }
 
     /// Watch `handle`'s QUIC connection; on close, remove from the table
@@ -107,27 +119,15 @@ impl ProfileRuntime {
             }
         });
     }
-}
 
-/// Table key: the full 34-byte wire triple (decode-back-able).
-fn cite_key(c: &HashCite) -> Vec<u8> {
-    let mut triple = [0u8; 66];
-    let n = c.encode(&mut triple).expect("cite fits");
-    triple[..n].to_vec()
-}
-
-impl ProfileRuntime {
     /// The accept loop (spec §6.1): every incoming QUIC connection gets a
     /// bind-proof session; authenticated peers enter the session table
     /// and surface on the Bus as PeerUp. One task per profile; ends when
     /// the endpoint is dropped/closed.
-    pub fn spawn_accept_loop(
-        self: &Arc<Self>,
-        endpoint: quinn::Endpoint,
-        bus: &Arc<crate::events::Bus>,
-    ) {
+    pub fn spawn_accept_loop(self: &Arc<Self>, bus: &Arc<crate::events::Bus>) {
         let rt = Arc::clone(self);
         let bus = Arc::clone(bus);
+        let endpoint = self.endpoint.clone();
         tokio::spawn(async move {
             while let Some(incoming) = endpoint.accept().await {
                 let rt = Arc::clone(&rt);
@@ -174,4 +174,11 @@ impl ProfileRuntime {
         }
         connectome_gossip::event::decode(&frame[1..]).ok()
     }
+}
+
+/// Table key: the full 34-byte wire triple (decode-back-able).
+fn cite_key(c: &HashCite) -> Vec<u8> {
+    let mut triple = [0u8; 66];
+    let n = c.encode(&mut triple).expect("cite fits");
+    triple[..n].to_vec()
 }

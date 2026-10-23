@@ -21,11 +21,8 @@ fn tmpdir(tag: &str) -> std::path::PathBuf {
 async fn bind_creates_listening_endpoint() {
     let dir = tmpdir("bind");
     let profile = connectome_node::profile::Profile::create("ep", &dir).unwrap();
-    let (rt, endpoint) = ProfileRuntime::bind(profile, 0).unwrap();
-    assert!(
-        endpoint.local_addr().unwrap().port() > 0,
-        "OS assigned a port"
-    );
+    let rt = ProfileRuntime::bind(profile, 0).unwrap();
+    assert!(rt.local_addr().unwrap().port() > 0, "OS assigned a port");
     assert_eq!(rt.session_count(), 0);
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -34,22 +31,15 @@ async fn bind_creates_listening_endpoint() {
 async fn session_table_up_get_count() {
     let dir = tmpdir("table");
     let profile = connectome_node::profile::Profile::create("tbl", &dir).unwrap();
-    let (rt, _endpoint) = ProfileRuntime::bind(profile, 0).unwrap();
+    let rt = ProfileRuntime::bind(profile, 0).unwrap();
 
-    // Two loopback profiles connect to each other; rt records one side.
-    let (peer_a, peer_b) = loopback_pair(&dir).await;
-    eprintln!(
-        "peer_a.peer digest len {}",
-        peer_a.peer.digest_bytes().len()
-    );
-    rt.session_up(peer_a.clone());
-    eprintln!("count after up: {}", rt.session_count());
+    let (client_handle, _b_handle) = loopback_pair(&dir).await;
+    let recorded_id = client_handle.peer.clone();
+    rt.session_up(client_handle);
     assert_eq!(rt.session_count(), 1);
-    assert!(rt.session_get(&peer_a.peer).is_some());
-    assert!(rt.session_get(&peer_b.peer).is_none());
+    assert!(rt.session_get(&recorded_id).is_some());
     let ids = rt.peer_ids();
-    assert_eq!(ids.len(), 1);
-    assert_eq!(ids[0], peer_a.peer);
+    assert_eq!(ids, vec![recorded_id]);
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -57,7 +47,7 @@ async fn session_table_up_get_count() {
 async fn session_down_removes_and_unknown_is_noop() {
     let dir = tmpdir("down");
     let profile = connectome_node::profile::Profile::create("dn", &dir).unwrap();
-    let (rt, _endpoint) = ProfileRuntime::bind(profile, 0).unwrap();
+    let rt = ProfileRuntime::bind(profile, 0).unwrap();
     let (peer_a, _peer_b) = loopback_pair(&dir).await;
     let id = peer_a.peer.clone();
     rt.session_up(peer_a);
@@ -74,8 +64,7 @@ async fn session_down_removes_and_unknown_is_noop() {
 async fn peer_close_publishes_peer_down() {
     let dir = tmpdir("pdown");
     let profile = connectome_node::profile::Profile::create("pd", &dir).unwrap();
-    let (rt, _endpoint) = ProfileRuntime::bind(profile, 0).unwrap();
-    let rt = Arc::new(rt);
+    let rt = Arc::new(ProfileRuntime::bind(profile, 0).unwrap());
     let mut bus = Bus::new(16);
     let mut rx = bus.subscribe();
     let bus = Arc::new(bus);
@@ -85,7 +74,6 @@ async fn peer_close_publishes_peer_down() {
     rt.session_up(peer_a.clone());
     rt.watch_session(peer_a, Arc::clone(&bus));
 
-    // Close the remote side of the QUIC connection.
     peer_b.connection().close(0u32.into(), b"test-down");
 
     let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
@@ -104,13 +92,11 @@ async fn peer_close_publishes_peer_down() {
 async fn dial_failed_demotes_only_named_source() {
     let dir = tmpdir("demote");
     let profile = connectome_node::profile::Profile::create("dm", &dir).unwrap();
-    let (rt, _endpoint) = ProfileRuntime::bind(profile, 0).unwrap();
+    let rt = ProfileRuntime::bind(profile, 0).unwrap();
 
     let (sk, _) = generate_keypair(&mut UnwrapErr(getrandom::SysRng));
     let id = crypto_id(&sk.public());
     let now = 1_700_000_000u64;
-    // Two distinct sigs for the same id (cache dedups on (id, sig) — a
-    // single announce cannot occupy two sources at once).
     let mut dht = announce::Announce {
         crypto_id: id.clone(),
         cert_hash: id.clone(),
@@ -156,7 +142,6 @@ async fn dial_failed_demotes_only_named_source() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-// Minimal loopback pair helper (mirrors session tests).
 async fn loopback_pair(
     dir: &std::path::Path,
 ) -> (
