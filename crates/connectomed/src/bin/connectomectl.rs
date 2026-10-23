@@ -36,20 +36,42 @@ enum Cmd {
     Topics,
     /// Relay bridge metrics.
     RelayStatus,
+    /// Dial a peer by 68-char lowercase crypto-ID hex.
+    Dial {
+        /// Profile name (default: "default").
+        #[arg(long, default_value = "default")]
+        profile: String,
+        /// Target crypto-ID (68 lowercase hex chars).
+        crypto_id: String,
+    },
+    /// Rebuild + sign local announce into the profile cache.
+    Announce {
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
 }
 
 fn main() {
     let args = Args::parse();
-    let cmd_text: &str = match args.cmd {
-        Cmd::Status => "status",
-        Cmd::Peers => "peers",
-        Cmd::Topics => "topics",
-        Cmd::RelayStatus => "relay-status",
+    let req = match &args.cmd {
+        Cmd::Status => simple("status"),
+        Cmd::Peers => simple("peers"),
+        Cmd::Topics => simple("topics"),
+        Cmd::RelayStatus => simple("relay-status"),
+        Cmd::Dial { profile, crypto_id } => dcbor::CBOR::from(vec![
+            dcbor::CBOR::from("dial"),
+            dcbor::CBOR::from(vec![
+                dcbor::CBOR::from(profile.as_str()),
+                dcbor::CBOR::from(crypto_id.as_str()),
+            ]),
+        ])
+        .to_cbor_data(),
+        Cmd::Announce { profile } => dcbor::CBOR::from(vec![
+            dcbor::CBOR::from("announce"),
+            dcbor::CBOR::from(vec![dcbor::CBOR::from(profile.as_str())]),
+        ])
+        .to_cbor_data(),
     };
-
-    // Request: [cmd_text, want] — the daemon's strict array.
-    let req = dcbor::CBOR::from(vec![dcbor::CBOR::from(cmd_text), dcbor::CBOR::from(0u64)])
-        .to_cbor_data();
 
     let mut sock = ipc_transport::connect(std::path::Path::new(&args.socket))
         .unwrap_or_else(|e| panic!("cannot reach daemon at {}: {e}", args.socket));
@@ -82,9 +104,27 @@ fn main() {
                             }
                         }
                     }
-                    Err(_) => println!("{k}: ?"),
+                    Err(_) => match v.try_map() {
+                        Ok(inner) => {
+                            println!("{k}:");
+                            for (ik, iv) in inner.iter() {
+                                if let Ok(t) = iv.try_text() {
+                                    println!("  {ik}: {t}");
+                                } else if let Ok(n) = u64::try_from(iv.clone()) {
+                                    println!("  {ik}: {n}");
+                                } else {
+                                    println!("  {ik}: ?");
+                                }
+                            }
+                        }
+                        Err(_) => println!("{k}: ?"),
+                    },
                 },
             },
         }
     }
+}
+
+fn simple(cmd: &str) -> Vec<u8> {
+    dcbor::CBOR::from(vec![dcbor::CBOR::from(cmd), dcbor::CBOR::from(0u64)]).to_cbor_data()
 }

@@ -71,7 +71,29 @@ fn main() {
         publish_tx: Some(publish_tx),
         runtimes: runtimes.clone(),
         subscribed: Vec::new(),
+        runtime: Some(rt_tokio.handle().clone()),
+        bus: Some(Arc::clone(&bus)),
+        relay: cfg.relay,
     }));
+
+    // Signed local announce into each profile cache (PX answers + dial self).
+    {
+        let roles = if cfg.relay {
+            connectome_discovery::roles::Roles::client()
+                | connectome_discovery::roles::Roles::relay()
+        } else {
+            connectome_discovery::roles::Roles::client()
+        };
+        for (name, rt) in &runtimes {
+            match ipc::publish_local_announce(rt, roles) {
+                Ok(id) => eprintln!(
+                    "connectomed: announced {name} {}",
+                    connectome_crypto::cryptoid::to_hex(&id)
+                ),
+                Err(e) => eprintln!("connectomed: announce {name} failed: {e}"),
+            }
+        }
+    }
 
     // Gossip ingest loop (v1: default profile's runtime). The ingest
     // task OWNS the GossipHandle — no locking; IPC publish requests

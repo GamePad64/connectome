@@ -17,6 +17,9 @@ fn state_with_queue(
         publish_tx: Some(tx),
         subscribed: Vec::new(),
         runtimes: Vec::new(),
+        runtime: None,
+        bus: None,
+        relay: false,
     }))
 }
 

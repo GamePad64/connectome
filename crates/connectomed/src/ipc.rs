@@ -2,11 +2,17 @@
 //! socket listener in main.rs wraps it. Errors are VALUES (`{err: text}`),
 //! never panics across the socket (Review Focus 3).
 //!
-//! Async work (gossip publish) is *dispatched*: `handle` sends a
-//! [`PublishRequest`] into the state's channel; the daemon's tokio task
-//! performs it. This keeps `handle` synchronous and total.
+//! Async work is *dispatched*: gossip `publish` queues a
+//! [`PublishRequest`]; `dial` blocks on a oneshot answered by the daemon
+//! runtime handle. `announce` is synchronous (sign + cache insert).
 
+use connectome_crypto::cryptoid::{from_hex, to_hex};
+use connectome_discovery::Source;
+use connectome_discovery::announce::{self, Announce};
+use connectome_discovery::roles::Roles;
 use connectome_node::endpoint::ProfileRuntime;
+use connectome_node::events::Bus;
+use connectome_node::runtime;
 use dcbor::CBOR;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -36,6 +42,13 @@ pub struct DaemonState {
     /// Subscribed topic names mirrored for IPC (gossip handle owns the
     /// real subscriptions).
     pub subscribed: Vec<String>,
+    /// Tokio handle so IPC threads can `block_on` dial futures.
+    /// `None` in unit tests that never dial.
+    pub runtime: Option<tokio::runtime::Handle>,
+    /// Shared bus for dial PeerUp.
+    pub bus: Option<Arc<Bus>>,
+    /// When true, local announces carry ROLE_RELAY.
+    pub relay: bool,
 }
 
 /// Shared handle for the socket threads.
@@ -43,25 +56,31 @@ pub type SharedState = Arc<Mutex<DaemonState>>;
 
 /// One IPC request: `handle` dispatches on `cmd`.
 pub fn handle(state: &SharedState, request_bytes: &[u8]) -> Vec<u8> {
-    let guard = state.lock().expect("daemon state");
-    dispatch(&guard, request_bytes).to_cbor_data()
-}
-
-fn dispatch(state: &DaemonState, request_bytes: &[u8]) -> CBOR {
+    // Dial needs to drop the lock before block_on; other cmds hold it.
     let Ok(msg) = CBOR::try_from_data(request_bytes) else {
-        return err("malformed request");
+        return err("malformed request").to_cbor_data();
     };
     let Ok(arr) = msg.try_array() else {
-        return err("request must be an array");
+        return err("request must be an array").to_cbor_data();
     };
-    // [cmd] or [cmd, args-map] — v1 cmds take no args except publish.
     if arr.is_empty() || arr.len() > 2 {
-        return err("request = [cmd] or [cmd, args]");
+        return err("request = [cmd] or [cmd, args]").to_cbor_data();
     }
     let Ok(cmd) = arr[0].try_text() else {
-        return err("cmd must be text");
+        return err("cmd must be text").to_cbor_data();
     };
     match cmd.as_str() {
+        "dial" => dial_cmd(state, &arr).to_cbor_data(),
+        "announce" => announce_cmd(state, &arr).to_cbor_data(),
+        other => {
+            let guard = state.lock().expect("daemon state");
+            dispatch_sync(&guard, other, &arr).to_cbor_data()
+        }
+    }
+}
+
+fn dispatch_sync(state: &DaemonState, cmd: &str, arr: &[CBOR]) -> CBOR {
+    match cmd {
         "status" => {
             let mut m = dcbor::Map::new();
             for (name, tier) in &state.profiles {
@@ -82,7 +101,6 @@ fn dispatch(state: &DaemonState, request_bytes: &[u8]) -> CBOR {
             ok(CBOR::from(m))
         }
         "peers" => {
-            // Real counts from the live profile runtimes.
             let mut m = dcbor::Map::new();
             for (name, rt) in &state.runtimes {
                 m.insert(
@@ -93,7 +111,6 @@ fn dispatch(state: &DaemonState, request_bytes: &[u8]) -> CBOR {
             ok(CBOR::from(m))
         }
         "publish" => {
-            // [publish, profile, topic, payload]
             if arr.len() != 2 {
                 return err("publish: malformed");
             }
@@ -121,16 +138,141 @@ fn dispatch(state: &DaemonState, request_bytes: &[u8]) -> CBOR {
                 topic: topic.to_string(),
                 payload: payload.clone(),
             }) {
-                Ok(()) => {
-                    // Register the topic in the daemon's visible list.
-                    let _ = profile;
-                    ok(CBOR::from("queued"))
-                }
+                Ok(()) => ok(CBOR::from("queued")),
                 Err(_) => err("publish: queue closed"),
             }
         }
         other => err(&format!("unknown cmd: {other}")),
     }
+}
+
+/// `dial` args = [profile, crypto_id_hex] → ok {peer: hex} | err.
+fn dial_cmd(state: &SharedState, arr: &[CBOR]) -> CBOR {
+    if arr.len() != 2 {
+        return err("dial args = [profile, crypto_id_hex]");
+    }
+    let args = match arr[1].try_array() {
+        Ok(a) if a.len() == 2 => a,
+        _ => return err("dial args = [profile, crypto_id_hex]"),
+    };
+    let Ok(profile) = args[0].try_text() else {
+        return err("dial: profile must be text");
+    };
+    let Ok(hex) = args[1].try_text() else {
+        return err("dial: crypto_id must be text");
+    };
+    let id = match from_hex(hex.as_str()) {
+        Ok(id) => id,
+        Err(_) => return err("dial: crypto_id must be 68 lowercase hex chars"),
+    };
+
+    let (rt, bus, handle) = {
+        let guard = state.lock().expect("daemon state");
+        let Some(rt) = guard
+            .runtimes
+            .iter()
+            .find(|(n, _)| n == profile.as_str())
+            .map(|(_, r)| Arc::clone(r))
+        else {
+            return err("dial: unknown profile");
+        };
+        let Some(bus) = guard.bus.as_ref().map(Arc::clone) else {
+            return err("dial: bus unavailable");
+        };
+        let Some(handle) = guard.runtime.clone() else {
+            return err("dial: runtime unavailable");
+        };
+        (rt, bus, handle)
+    };
+
+    match handle.block_on(rt.dial(&id, &bus)) {
+        Ok(session) => {
+            let mut m = dcbor::Map::new();
+            m.insert(
+                CBOR::from("peer"),
+                CBOR::from(to_hex(&session.peer).as_str()),
+            );
+            ok(CBOR::from(m))
+        }
+        Err(e) => err(&format!("dial: {e}")),
+    }
+}
+
+/// `announce` args = [profile] → rebuild+sign local announce into cache.
+fn announce_cmd(state: &SharedState, arr: &[CBOR]) -> CBOR {
+    if arr.len() != 2 {
+        return err("announce args = [profile]");
+    }
+    let args = match arr[1].try_array() {
+        Ok(a) if a.len() == 1 => a,
+        _ => return err("announce args = [profile]"),
+    };
+    let Ok(profile) = args[0].try_text() else {
+        return err("announce: profile must be text");
+    };
+    let guard = state.lock().expect("daemon state");
+    let Some(rt) = guard
+        .runtimes
+        .iter()
+        .find(|(n, _)| n == profile.as_str())
+        .map(|(_, r)| Arc::clone(r))
+    else {
+        return err("announce: unknown profile");
+    };
+    let roles = if guard.relay {
+        Roles::client() | Roles::relay()
+    } else {
+        Roles::client()
+    };
+    drop(guard);
+
+    match publish_local_announce(&rt, roles) {
+        Ok(id) => {
+            let mut m = dcbor::Map::new();
+            m.insert(CBOR::from("published"), CBOR::from(to_hex(&id).as_str()));
+            ok(CBOR::from(m))
+        }
+        Err(e) => err(&format!("announce: {e}")),
+    }
+}
+
+/// Build a signed local announce for `rt` and insert as Source::Dht (self
+/// view for PX answers + dial cache). Returns the crypto-ID.
+pub fn publish_local_announce(
+    rt: &ProfileRuntime,
+    roles: Roles,
+) -> Result<connectome_crypto::hashcite::HashCite, String> {
+    let id = rt.crypto_id();
+    let addr = rt.local_addr().map_err(|e| e.to_string()).map(|la| {
+        // Prefer a concrete loopback/any→127.0.0.1 for local cache use;
+        // multi-homed advertise is a post-v1 concern.
+        let port = la.port();
+        if la.ip().is_unspecified() {
+            std::net::SocketAddr::from(([127, 0, 0, 1], port))
+        } else {
+            la
+        }
+    })?;
+    let now = runtime::now_secs();
+    let mut ann = Announce {
+        crypto_id: id.clone(),
+        cert_hash: id.clone(),
+        addresses: vec![addr],
+        relays: vec![],
+        roles,
+        signed_at: now,
+        ttl_secs: 3600,
+        sig: announce::empty_sig(),
+        pubkey: rt.profile.secret.public(),
+    };
+    ann.sign(&rt.profile.secret);
+    rt.profile
+        .cache
+        .lock()
+        .map_err(|_| "cache lock".to_string())?
+        .insert(ann, Source::Dht, now)
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(id)
 }
 
 fn ok(v: CBOR) -> CBOR {

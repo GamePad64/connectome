@@ -16,6 +16,9 @@ fn state() -> Arc<Mutex<DaemonState>> {
         publish_tx: None,
         subscribed: Vec::new(),
         runtimes: Vec::new(),
+        runtime: None,
+        bus: None,
+        relay: false,
     }))
 }
 
@@ -72,5 +75,52 @@ fn errors_are_values_never_panics() {
     assert!(r.try_map().unwrap().get::<_, String>("err").is_some());
     // publish: not wired — an error value, not a panic
     let r = decode(connectomed::ipc::handle(&state(), &req("publish")));
+    assert!(r.try_map().unwrap().get::<_, String>("err").is_some());
+}
+
+fn req_args(cmd: &str, args: dcbor::CBOR) -> Vec<u8> {
+    dcbor::CBOR::from(vec![dcbor::CBOR::from(cmd), args]).to_cbor_data()
+}
+
+#[test]
+fn dial_unknown_id_is_error_value() {
+    use dcbor::CBOR;
+    // 68 hex zeros — valid length, no runtime → runtime unavailable.
+    let hex = "0".repeat(68);
+    let r = decode(connectomed::ipc::handle(
+        &state(),
+        &req_args(
+            "dial",
+            CBOR::from(vec![CBOR::from("work"), CBOR::from(hex.as_str())]),
+        ),
+    ));
+    let err = r.try_map().unwrap().get::<_, String>("err").unwrap();
+    assert!(
+        err.contains("runtime") || err.contains("unknown") || err.contains("dial"),
+        "got {err}"
+    );
+}
+
+#[test]
+fn dial_bad_hex_is_error_value() {
+    use dcbor::CBOR;
+    let r = decode(connectomed::ipc::handle(
+        &state(),
+        &req_args(
+            "dial",
+            CBOR::from(vec![CBOR::from("work"), CBOR::from("not-hex")]),
+        ),
+    ));
+    let err = r.try_map().unwrap().get::<_, String>("err").unwrap();
+    assert!(err.contains("68") || err.contains("hex"), "got {err}");
+}
+
+#[test]
+fn announce_unknown_profile_is_error_value() {
+    use dcbor::CBOR;
+    let r = decode(connectomed::ipc::handle(
+        &state(),
+        &req_args("announce", CBOR::from(vec![CBOR::from("ghost")])),
+    ));
     assert!(r.try_map().unwrap().get::<_, String>("err").is_some());
 }
