@@ -244,9 +244,7 @@ impl ProfileRuntime {
         )
         .await
         {
-            Ok(handle) if handle.peer == *relay_id => {
-                Some(self.finish_dial(handle, bus))
-            }
+            Ok(handle) if handle.peer == *relay_id => Some(self.finish_dial(handle, bus)),
             Ok(_) => {
                 for s in unique {
                     self.dial_failed(relay_id, s);
