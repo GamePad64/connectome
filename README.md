@@ -53,8 +53,10 @@ SIGINT/SIGTERM the daemon persists discovery caches. Boot publishes a
 signed local announce into each profile cache (for PX + dial).
 
 **Dial path (spec §4.3):** ranked cache → direct QUIC → hole punch →
-(relayed pipe available via `relayed::dial_via` + relay role; QUIC session
-table stays direct/punch for gossip). Crypto-ID display form is lowercase
+relayed pipe via `relayed::dial_via` over the target's announced relays
+(one hop; `dial()` returns `DialOutcome::Direct | Relayed`, the QUIC
+session table stays direct/punch for gossip, no PeerUp for relayed
+targets). Crypto-ID display form is lowercase
 hex of the 34-byte wire triple (68 chars).
 
 ## Platforms

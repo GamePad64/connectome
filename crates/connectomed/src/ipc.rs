@@ -146,7 +146,7 @@ fn dispatch_sync(state: &DaemonState, cmd: &str, arr: &[CBOR]) -> CBOR {
     }
 }
 
-/// `dial` args = [profile, crypto_id_hex] → ok {peer: hex} | err.
+/// `dial` args = [profile, crypto_id_hex] → ok {peer: hex, via: "direct"|"relay"} | err.
 fn dial_cmd(state: &SharedState, arr: &[CBOR]) -> CBOR {
     if arr.len() != 2 {
         return err("dial args = [profile, crypto_id_hex]");
@@ -186,12 +186,22 @@ fn dial_cmd(state: &SharedState, arr: &[CBOR]) -> CBOR {
     };
 
     match handle.block_on(rt.dial(&id, &bus)) {
-        Ok(session) => {
+        Ok(connectome_node::dial::DialOutcome::Direct(session)) => {
             let mut m = dcbor::Map::new();
             m.insert(
                 CBOR::from("peer"),
                 CBOR::from(to_hex(&session.peer).as_str()),
             );
+            m.insert(CBOR::from("via"), CBOR::from("direct"));
+            ok(CBOR::from(m))
+        }
+        Ok(connectome_node::dial::DialOutcome::Relayed(pipe)) => {
+            let mut m = dcbor::Map::new();
+            m.insert(
+                CBOR::from("peer"),
+                CBOR::from(to_hex(&pipe.target).as_str()),
+            );
+            m.insert(CBOR::from("via"), CBOR::from("relay"));
             ok(CBOR::from(m))
         }
         Err(e) => err(&format!("dial: {e}")),

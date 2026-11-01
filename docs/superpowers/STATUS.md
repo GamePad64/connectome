@@ -27,20 +27,26 @@ leaf `no_std` builds; clippy `-D warnings` green.
 
 No open *plan* file. Follow-ups live under **Known gaps** below.
 
+## Done after plan 7
+
+| Item | Landed | Notes |
+|---|---|---|
+| Relayed arm in `ProfileRuntime::dial` | 2026-11-01 | `dial()` → `DialOutcome::Direct(Box<SessionHandle>) \| Relayed(Box<RelayedPipe>)` (ruling A). Depth-1 relay reach via relay's own announce (`dial_relay_directly`, no nested relay/punch); candidates from `announce.relays`; relay-session failures demote the relay's source, bridge denials try the next relay. No PeerUp/session-table entry for the relayed target — gossip PeerSource stays QUIC-only. IPC `dial` reply carries `via: "direct"\|"relay"`. Tests: relayed fallthrough (zero-address target) + target-demote-not-relay. |
+
 ## Known gaps (not full plans yet)
 
 Ordered by how much they block real multi-machine use:
 
-1. **DialOutcome / relayed arm in `ProfileRuntime::dial`** — `relayed::dial_via` + relay role are live; `dial()` still returns QUIC `SessionHandle` only (RelayedPipe is separate; gossip PeerSource stays direct). Wire relayed candidates from announce.relays when product needs it.
-2. **DHT iterative routing** over session streams (codecs exist; no k-bucket maintenance in daemon)
-3. **dsrv server mode** as a long-running daemon role
-4. **Shared endpoint + cert resolver** (spec §6.1; v1 trade = one endpoint per profile)
-5. **Multi-profile gossip publish** (daemon signs with first profile only)
-6. **Successor records** (spec §3.5)
-7. **WebTransport / browser path** (spec §2, feature-gated post-v1)
-8. **Cross-compile CI** with aws-lc toolchains (`platforms.md`)
-9. **Windows named-pipe accept** packaging
-10. **Relay throughput benchmark** (spec §10)
+1. **DHT iterative routing** over session streams (codecs exist; no k-bucket maintenance in daemon)
+2. **dsrv server mode** as a long-running daemon role
+3. **Shared endpoint + cert resolver** (spec §6.1; v1 trade = one endpoint per profile)
+4. **Multi-profile gossip publish** (daemon signs with first profile only)
+5. **Successor records** (spec §3.5)
+6. **WebTransport / browser path** (spec §2, feature-gated post-v1)
+7. **Cross-compile CI** with aws-lc toolchains (`platforms.md`)
+8. **Windows named-pipe accept** packaging
+9. **Relay throughput benchmark** (spec §10)
+10. **Dial latency on filtered paths**: direct connect waits the full QUIC handshake timeout (~30 s) per unreachable address before the relayed arm (quinn default `max_idle_timeout`); ICMP-unreachable does not fail fast. Product dial UX wants a per-attempt deadline. (Surfaced by the relayed-arm tests; loopback-refused addresses fail fast, blackholes do not.)
 11. Spec §12 list remains out of scope: multi-hop, ACP, WebRTC, TURN, Reticulum, MCU bring-up, blob RPC, reputation
 
 ## Crate map vs reality

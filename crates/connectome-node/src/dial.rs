@@ -1,14 +1,26 @@
 //! Outbound dial by crypto-ID (spec §4.3, plan 7): ranked cache → direct
-//! QUIC connect → hole punch → demote failed sources. Relay fallback is
-//! Task 2 (`relayed::dial_via`); this module stops at AllFailed after
-//! direct/punch exhaust.
+//! QUIC connect → hole punch → relayed arm (`relayed::dial_via` over the
+//! target's announced relays, depth 1) → demote failed sources. Direct
+//! dials yield `DialOutcome::Direct` and enter the session table; relayed
+//! dials yield `DialOutcome::Relayed` and live outside it (plan ruling A —
+//! gossip PeerSource stays QUIC-only).
 
 use crate::endpoint::ProfileRuntime;
 use crate::events::{Bus, NodeEvent};
 use connectome_crypto::hashcite::HashCite;
+use connectome_relay::relayed::RelayedPipe;
 use connectome_session::cert::SessionError;
 use connectome_session::session::SessionHandle;
 use std::sync::Arc;
+
+/// How a dial reached its peer (plan 7 ruling A).
+pub enum DialOutcome {
+    /// Authenticated QUIC session (in the session table; PeerUp published).
+    Direct(Box<SessionHandle>),
+    /// AEAD pipe over a relay splice (outside the session table; no
+    /// PeerUp — gossip PeerSource stays QUIC-only).
+    Relayed(Box<RelayedPipe>),
+}
 
 /// Why a dial did not yield an authenticated session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,17 +61,19 @@ impl From<SessionError> for DialError {
 }
 
 impl ProfileRuntime {
-    /// Dial `id` end-to-end (spec §4.3). Successful dials enter the session
-    /// table, get a PeerDown watcher, and publish PeerUp. Failed attempts
-    /// demote the Source that supplied the candidate (never PeerDown).
+    /// Dial `id` end-to-end (spec §4.3). Direct dials enter the session
+    /// table, get a PeerDown watcher, and publish PeerUp; relayed dials
+    /// return the pipe without touching the table (ruling A). Failed
+    /// attempts demote the Source that supplied the candidate (never
+    /// PeerDown). An already-live direct session short-circuits.
     pub async fn dial(
         self: &Arc<Self>,
         id: &HashCite,
         bus: &Arc<Bus>,
-    ) -> Result<SessionHandle, DialError> {
+    ) -> Result<DialOutcome, DialError> {
         // Already live?
         if let Some(h) = self.session_get(id) {
-            return Ok(h);
+            return Ok(DialOutcome::Direct(Box::new(h)));
         }
 
         let candidates: Vec<(
@@ -101,7 +115,7 @@ impl ProfileRuntime {
                         self.dial_failed(id, *source);
                         return Err(DialError::Auth);
                     }
-                    return Ok(self.finish_dial(handle, bus));
+                    return Ok(DialOutcome::Direct(Box::new(self.finish_dial(handle, bus))));
                 }
                 Err(_) => {
                     self.dial_failed(id, *source);
@@ -136,10 +150,52 @@ impl ProfileRuntime {
             .await
             {
                 Ok((_addr, handle)) if handle.peer == *id => {
-                    return Ok(self.finish_dial(handle, bus));
+                    return Ok(DialOutcome::Direct(Box::new(self.finish_dial(handle, bus))));
                 }
                 Ok(_) => return Err(DialError::Auth),
                 Err(_) => { /* fall through */ }
+            }
+        }
+
+        // 3. Relayed arm (spec §4.3 "direct failures → for each R in
+        // relays(B)"): one hop only. Depth-1 relay dial = direct addresses
+        // of the relay's own announce, never a nested relayed dial.
+        for (announce, _target_source) in &candidates {
+            for relay_id in &announce.relays {
+                if relay_id == &self.crypto_id() {
+                    continue; // announcing ourselves as the relay is a no-op
+                }
+                let relay_session = match self.session_get(relay_id) {
+                    Some(h) => h,
+                    None => match self.dial_relay_directly(relay_id, bus).await {
+                        Some(h) => h,
+                        None => continue, // relay unreachable, try next
+                    },
+                };
+                match connectome_relay::relayed::dial_via(
+                    &relay_session,
+                    id,
+                    secret,
+                    // Static ML-KEM EK over relays is post-v1 (discovery
+                    // records don't carry it yet) — classical e2e.
+                    None,
+                )
+                .await
+                {
+                    Ok(pipe) => {
+                        if pipe.target != *id {
+                            // Relay bridged to the wrong target.
+                            return Err(DialError::Auth);
+                        }
+                        return Ok(DialOutcome::Relayed(Box::new(pipe)));
+                    }
+                    Err(_) => {
+                        // Relay reachable but bridge denied/failed: try the
+                        // next relay; do NOT demote — the target's source
+                        // already was, and the relay itself did answer.
+                        any_attempt = true;
+                    }
+                }
             }
         }
 
@@ -147,6 +203,62 @@ impl ProfileRuntime {
             Err(DialError::NoCandidates)
         } else {
             Err(DialError::AllFailed)
+        }
+    }
+
+    /// Depth-1 relay reach: direct QUIC to the relay's own cached
+    /// announce (no punch, no nested relay). Success enters the session
+    /// table like any direct dial; failure demotes the relay's source.
+    async fn dial_relay_directly(
+        self: &Arc<Self>,
+        relay_id: &HashCite,
+        bus: &Arc<Bus>,
+    ) -> Option<SessionHandle> {
+        let (addrs, sources): (Vec<std::net::SocketAddr>, Vec<connectome_discovery::Source>) = {
+            let cache = self.profile.cache.lock().expect("cache");
+            let hits = cache.lookup_with_source(relay_id);
+            let mut a = Vec::new();
+            let mut s = Vec::new();
+            for (ann, src) in hits {
+                s.push(src);
+                a.extend(ann.addresses.clone());
+            }
+            (a, s)
+        };
+        // Pin distinct sources only — a relay announced by several sources
+        // should not get demoted N times for one failure.
+        let mut unique = Vec::new();
+        for s in sources {
+            if !unique.contains(&s) {
+                unique.push(s);
+            }
+        }
+        if addrs.is_empty() {
+            return None;
+        }
+        match connectome_session::session::connect(
+            self.endpoint(),
+            relay_id.clone(),
+            addrs,
+            &self.profile.secret,
+        )
+        .await
+        {
+            Ok(handle) if handle.peer == *relay_id => {
+                Some(self.finish_dial(handle, bus))
+            }
+            Ok(_) => {
+                for s in unique {
+                    self.dial_failed(relay_id, s);
+                }
+                None
+            }
+            Err(_) => {
+                for s in unique {
+                    self.dial_failed(relay_id, s);
+                }
+                None
+            }
         }
     }
 
