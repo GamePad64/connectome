@@ -221,14 +221,10 @@ async fn dial_falls_through_to_relayed_outcome() {
     let b_side = tokio::spawn(async move {
         let b = b_for_task;
         let bus_b = bus_b_for_task;
-        let b_to_r = connectome_session::session::connect(
-            b.endpoint(),
-            r_id_for_b,
-            vec![r_addr],
-            &b_secret,
-        )
-        .await
-        .expect("B→R direct");
+        let b_to_r =
+            connectome_session::session::connect(b.endpoint(), r_id_for_b, vec![r_addr], &b_secret)
+                .await
+                .expect("B→R direct");
         b.session_up(b_to_r.clone());
         b.watch_session(b_to_r.clone(), Arc::clone(&bus_b));
         let (from, sid, tx, rx) = relay_role::accept_relay_request(&b_to_r)
@@ -285,7 +281,10 @@ async fn dial_falls_through_to_relayed_outcome() {
     assert_eq!(a_pipe.session_id, b_pipe.session_id);
     assert_eq!(a_pipe.keys.send, b_pipe.keys.recv);
 
-    a_pipe.send_chunk(b"relayed-fallthrough").await.expect("A send");
+    a_pipe
+        .send_chunk(b"relayed-fallthrough")
+        .await
+        .expect("A send");
     let got = b_pipe.recv_chunk(1024).await.expect("B recv");
     assert_eq!(got, b"relayed-fallthrough");
 
@@ -352,7 +351,11 @@ async fn dial_relayed_arm_demotes_target_not_relay() {
         .insert(ann, Source::Dht, now())
         .unwrap();
 
-    let err = rt.dial(&ghost, &bus).await.err().expect("no relay, must fail");
+    let err = rt
+        .dial(&ghost, &bus)
+        .await
+        .err()
+        .expect("no relay, must fail");
     assert!(matches!(err, DialError::AllFailed), "got {err:?}");
     let cache = rt.profile.cache.lock().expect("cache");
     assert!(
