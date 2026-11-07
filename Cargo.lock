@@ -448,6 +448,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "connectome-natpmp"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "connectome-node"
 version = "0.1.0"
 dependencies = [
@@ -461,6 +468,13 @@ dependencies = [
  "getrandom 0.4.3",
  "quinn",
  "rand_core 0.10.1",
+ "tokio",
+]
+
+[[package]]
+name = "connectome-pcp"
+version = "0.1.0"
+dependencies = [
  "tokio",
 ]
 
@@ -502,6 +516,13 @@ dependencies = [
  "tokio",
  "x25519-dalek",
  "x509-cert",
+]
+
+[[package]]
+name = "connectome-upnp"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
