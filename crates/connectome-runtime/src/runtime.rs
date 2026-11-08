@@ -274,12 +274,29 @@ impl Runtime {
                     })
             })
             .collect();
+
+        // DHT overlay (Task 9): responder + join/refresh + STORE
+        // fan-out. The publisher's `dht` sink feeds the overlay's
+        // receiver — every self-announce is STOREd to its k nearest.
+        let dht_store_tx = if cfg.dht {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Announce>();
+            tokio::spawn(crate::backends::dht::dht_task(
+                Arc::clone(&rt),
+                rx,
+                stop_rx.clone(),
+                Arc::clone(&live),
+            ));
+            Some(tx)
+        } else {
+            None
+        };
+
         tokio::spawn(crate::publisher::publish_task(
             Arc::clone(&rt),
             tracker,
             crate::publisher::PublishSinks {
                 dsrv: dsrv_sinks,
-                dht: None, // Task 9 wires the overlay receiver
+                dht: dht_store_tx,
             },
             cfg.ttl_secs,
             cfg.roles,

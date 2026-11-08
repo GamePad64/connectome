@@ -2,5 +2,6 @@
 //! link-local plane and PX peer exchange over live sessions. Each
 //! backend is one task holding one liveness unit; every one of them
 //! ends only on the runtime's stop word.
+pub mod dht;
 pub mod mdns;
 pub mod px;

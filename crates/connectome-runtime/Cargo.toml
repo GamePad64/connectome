@@ -8,6 +8,9 @@ rust-version.workspace = true
 [dependencies]
 connectome-crypto = { path = "../connectome-crypto" }
 connectome-discovery = { path = "../connectome-discovery" }
+# DHT overlay builds verb bodies and parses replies (dCBOR arrays,
+# the discovery wire convention).
+dcbor.workspace = true
 connectome-node = { path = "../connectome-node" }
 connectome-session = { path = "../connectome-session" }
 # PX accept loops handle quinn stream types (SendStream/RecvStream).

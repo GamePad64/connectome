@@ -97,6 +97,14 @@ pub fn serve_find_value(request: &[u8], cache: &DiscoveryCache) -> Vec<Announce>
     cache.lookup(&id).into_iter().cloned().collect()
 }
 
+/// Peek a request's verb tag (the first array element) without full
+/// validation — dispatch key for responders carrying several verbs.
+/// Non-array / non-integer → None.
+pub fn peek_verb_tag(request: &[u8]) -> Option<u64> {
+    let arr = CBOR::try_from_data(request).ok()?.try_array().ok()?;
+    u64::try_from(i64::try_from(arr.first()?.clone()).ok()?).ok()
+}
+
 // -- FIND_NODE ---------------------------------------------------------------
 
 /// `[TAG_FIND_NODE, target_triple_bytes]` — ask a peer for the ids
