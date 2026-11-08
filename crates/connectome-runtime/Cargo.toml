@@ -6,11 +6,16 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+getrandom.workspace = true
 connectome-crypto = { path = "../connectome-crypto" }
 connectome-discovery = { path = "../connectome-discovery" }
 # DHT overlay builds verb bodies and parses replies (dCBOR arrays,
 # the discovery wire convention).
 dcbor.workspace = true
+# NAT driver arms (probe chain PCP -> NAT-PMP -> UPnP).
+connectome-pcp = { path = "../connectome-pcp" }
+connectome-natpmp = { path = "../connectome-natpmp" }
+connectome-upnp = { path = "../connectome-upnp" }
 connectome-node = { path = "../connectome-node" }
 connectome-session = { path = "../connectome-session" }
 # PX accept loops handle quinn stream types (SendStream/RecvStream).
@@ -36,7 +41,6 @@ default = []
 h3 = ["connectome-dsrv/h3"]
 
 [dev-dependencies]
-getrandom.workspace = true
 proptest.workspace = true
 
 # Test transports for the dsrv sink test (loopback, insecure-TLS

@@ -341,6 +341,20 @@ impl Runtime {
             ));
         }
 
+        // NAT driver (Task 10): Auto probes PCP → NAT-PMP → UPnP and
+        // feeds the mapped external door into the tracker (the
+        // publisher republishes on every change); Off never spawns.
+        // Overrides stay production-default here — they are a test
+        // seam.
+        if cfg.nat == crate::config::NatMode::Auto {
+            tokio::spawn(crate::backends::nat::nat_task(
+                crate::config::NatOverrides::default(),
+                tracker_for_runtime.clone(),
+                stop_rx.clone(),
+                Arc::clone(&live),
+            ));
+        }
+
         let handle = Handle {
             core: Arc::clone(&core),
         };

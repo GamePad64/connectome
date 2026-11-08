@@ -30,6 +30,42 @@ pub enum NatMode {
     Off,
 }
 
+/// Test/override seams for the NAT driver: production leaves every
+/// field at its default (real gateways, well-known ports, the SSDP
+/// broadcast); tests inject the probe addresses.
+#[derive(Clone, Debug)]
+pub struct NatOverrides {
+    /// Force the gateway address (skips SSDP discovery when set).
+    pub gateway: Option<std::net::IpAddr>,
+    /// Requested mapping lifetime override (production default
+    /// 3600).
+    pub lifetime_secs: u32,
+    /// Injected UDP probe address for PCP/NAT-PMP (tests). When set,
+    /// both probes ride this address instead of the gateway's
+    /// well-known 5351 — the source-IP check still gates every
+    /// reply.
+    pub probe_addr: Option<std::net::SocketAddr>,
+    /// Skip the NAT-PMP arm entirely (dead-arm tests).
+    pub natpmp_disabled: bool,
+    /// Skip the PCP arm entirely (dead-arm tests).
+    pub pcp_disabled: bool,
+    /// Injected UDP address for the SSDP M-SEARCH burst (tests).
+    pub ssdp_probe: Option<std::net::SocketAddr>,
+}
+
+impl Default for NatOverrides {
+    fn default() -> Self {
+        NatOverrides {
+            gateway: None,
+            lifetime_secs: 3600,
+            probe_addr: None,
+            natpmp_disabled: false,
+            pcp_disabled: false,
+            ssdp_probe: None,
+        }
+    }
+}
+
 /// Which transport the embedded dsrv origin speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DsrvTransport {

@@ -4,4 +4,5 @@
 //! ends only on the runtime's stop word.
 pub mod dht;
 pub mod mdns;
+pub mod nat;
 pub mod px;
