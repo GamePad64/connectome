@@ -49,7 +49,14 @@ pub async fn discover_gateway(ov: &NatOverrides) -> Option<(IpAddr, Option<Strin
     if let Some(ip) = ov.gateway {
         return Some((ip, None));
     }
-    let burst_target = ov.ssdp_probe?;
+    // Production default: the SSDP multicast group, port 1900 (the
+    // every-router address the M-SEARCH HOST header already names —
+    // final-review I3: the `ssdp_probe?` early-return made the whole
+    // driver inert outside tests, because the override is None in
+    // production).
+    let burst_target = ov
+        .ssdp_probe
+        .unwrap_or_else(|| SocketAddr::from(([239, 255, 255, 250], 1900)));
     let sock = tokio::net::UdpSocket::bind(if burst_target.is_ipv4() {
         "0.0.0.0:0"
     } else {
@@ -449,10 +456,17 @@ pub async fn nat_task(
     alive: Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let _guard = crate::runtime::TaskGuard::new(Arc::clone(&alive));
+    // The LOCAL port is learned once from the endpoint's bind — the
+    // tracker's local doors — and never re-derived from the tracker
+    // afterward: a successful map JOINS the external address to the
+    // set (spec §6.4: the learned address "joins" the announce), and
+    // re-deriving would map the router's PUBLIC port next round
+    // (final-review I4).
+    let mut local_port: u16 = 0;
     loop {
-        // The driver maps the runtime's QUIC port when it can learn
-        // it; the tracker holds the local set meanwhile.
-        let local_port = tracker.current().first().map(|a| a.port()).unwrap_or(0);
+        if local_port == 0 {
+            local_port = tracker.current().first().map(|a| a.port()).unwrap_or(0);
+        }
         if local_port == 0 {
             // Nothing to map yet — the tracker fills when the
             // publisher learns its door. Wait quietly.
@@ -466,7 +480,17 @@ pub async fn nat_task(
         }
         let out = map_port(local_port, &ov).await;
         if let (Some(external), Some(via)) = (out.external, out.via) {
-            tracker.update(vec![external]);
+            // Join, not replace: the local doors stay in the
+            // announce (LAN peers use them); the external door
+            // rides alongside.
+            // Join, not replace: the local doors stay in the
+            // announce (LAN peers use them); the external door
+            // rides alongside.
+            let mut joined = tracker.current();
+            joined.push(external);
+            joined.sort();
+            joined.dedup();
+            tracker.update(joined);
             // Remap at lifetime*10/21 (integer only — the refresh
             // law shares publisher.rs's shape).
             let remap_secs = std::cmp::max(1, out.lifetime_secs.saturating_mul(10) / 21);

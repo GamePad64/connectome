@@ -7,6 +7,7 @@ use connectome_discovery::roles::Roles;
 use connectome_node::endpoint::ProfileRuntime;
 use connectome_node::events::Bus;
 use connectome_node::profile::Profile;
+use connectome_runtime::backends::demux::demux_task;
 use connectome_runtime::backends::mdns::mdns_task;
 use connectome_runtime::backends::px::{PxMode, px_exchange, px_task};
 use std::sync::Arc;
@@ -170,10 +171,10 @@ async fn px_task_full_exchanges_over_session() {
         stop_rx.clone(),
         Arc::clone(&alive),
     ));
-    let b_task = tokio::spawn(px_task(
+    // B serves through the demuxer (the accept_bi owner); A's
+    // px_task keeps the requester half.
+    let b_task = tokio::spawn(demux_task(
         Arc::clone(&b),
-        1,
-        PxMode::Full,
         stop_rx.clone(),
         Arc::clone(&alive),
     ));
@@ -266,13 +267,9 @@ async fn px_request_only_still_requests() {
     // A's table — B's table holds the session to A, not to itself.
     let alive = counter();
     let (b_stop_tx, b_stop_rx) = tokio::sync::watch::channel(false);
-    let b_task = tokio::spawn(px_task(
-        Arc::clone(&b),
-        1,
-        PxMode::Full,
-        b_stop_rx,
-        Arc::clone(&alive),
-    ));
+    // B serves inbound PX through the demuxer (the accept_bi owner —
+    // px_task's responder half moved there; final-review I1).
+    let b_task = tokio::spawn(demux_task(Arc::clone(&b), b_stop_rx, Arc::clone(&alive)));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let inserted = px_exchange(&a, &a.session_get(&b_id).unwrap(), 16)
         .await
@@ -293,4 +290,87 @@ async fn px_request_only_still_requests() {
     task.abort();
     let _ = b_stop_tx.send(true);
     b_task.abort();
+}
+
+// -- lookup-side pin (final-review C1 sibling): px_exchange must not
+// insert a self-consistent but wrongly signed record — the cache's
+// insert gates do not check the composite signature, so the client
+// re-verifies ("trust no one").
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn px_exchange_refuses_forged_reply() {
+    // B's cache seeded with a forged record (signed, then tampered);
+    // A exchanges — the reply carries it; nothing may land in A.
+    let a = embed_rt("t7fa");
+    let b = embed_rt("t7fb");
+    let bus = Arc::new(Bus::new(16));
+    b.spawn_accept_loop(&bus);
+    a.spawn_accept_loop(&bus);
+    let la = b.local_addr().unwrap();
+    let b_addr = std::net::SocketAddr::from(([127, 0, 0, 1], la.port()));
+    let b_id = b.crypto_id();
+    tokio::task::yield_now().await;
+    let sess = connectome_session::session::connect(
+        a.endpoint(),
+        b_id.clone(),
+        vec![b_addr],
+        &a.profile.secret,
+    )
+    .await
+    .expect("A→B connect");
+    a.session_up(sess);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let mut forged = {
+        let id = b.crypto_id();
+        let mut t = connectome_discovery::announce::Announce {
+            crypto_id: id.clone(),
+            cert_hash: id.clone(),
+            addresses: vec![b_addr],
+            relays: vec![],
+            roles: Roles::client(),
+            signed_at: connectome_node::runtime::now_secs(),
+            ttl_secs: 3600,
+            sig: connectome_discovery::announce::empty_sig(),
+            pubkey: b.profile.secret.public(),
+        };
+        t.sign(&b.profile.secret);
+        t
+    };
+    forged.addresses = vec!["10.9.9.9:9".parse().unwrap()];
+    assert!(!forged.verify(), "fixture is forged");
+    {
+        let mut cache = b.profile.cache.lock().unwrap();
+        cache
+            .insert(
+                forged.clone(),
+                connectome_discovery::Source::Dht,
+                connectome_node::runtime::now_secs(),
+            )
+            .expect("fixture rides the hole into B's cache");
+    }
+
+    // B's responder half answers the inbound PX request.
+    let alive = counter();
+    let (b_stop_tx, b_stop_rx) = tokio::sync::watch::channel(false);
+    // B serves inbound PX through the demuxer (the accept_bi owner —
+    // px_task's responder half moved there; final-review I1).
+    let b_task = tokio::spawn(demux_task(Arc::clone(&b), b_stop_rx, Arc::clone(&alive)));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let inserted = px_exchange(&a, &a.session_get(&b_id).unwrap(), 16)
+        .await
+        .expect("exchange answered");
+    let _ = b_stop_tx.send(true);
+    b_task.abort();
+    assert_eq!(inserted, 0, "forged reply inserts nothing");
+    let poisoned = {
+        let cache = a.profile.cache.lock().unwrap();
+        cache.lookup(&b_id).iter().any(|h| {
+            h.addresses
+                .iter()
+                .any(|ad| *ad == "10.9.9.9:9".parse::<std::net::SocketAddr>().unwrap())
+        })
+    };
+    assert!(!poisoned, "A's cache clean");
 }

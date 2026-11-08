@@ -45,7 +45,7 @@ pub fn build_discovery(
         let is_first = first.as_deref() == Some(name.as_str());
         let rt_cfg = cfg
             .discovery
-            .into_runtime_cfg(is_first)
+            .into_runtime_cfg(is_first, cfg.relay)
             .map_err(|e| e.to_string())?;
         let rt_cfg = connectome_runtime::config::RuntimeConfig {
             // Roles belong the profile owner: relay config flips the

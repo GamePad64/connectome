@@ -130,13 +130,9 @@ impl Store {
         if !a.verify() {
             return Err(Refusal::Forged);
         }
-        let key_ok = {
-            let mut triple = [0u8; 66];
-            // 68 hex chars is a SHA-256 cite's display form; the record's
-            // own id encodes to the same 66-byte form iff they match.
-            let _ = &mut triple;
-            to_hex(&a.crypto_id)
-        };
+        // 68 hex chars is a SHA-256 cite's display form; the record's
+        // own id matches the path key iff they agree.
+        let key_ok = to_hex(&a.crypto_id);
         if key_ok.as_bytes() != key.as_slice() {
             return Err(Refusal::KeyMismatch);
         }

@@ -167,11 +167,10 @@ async fn dht_exchange_roundtrip() {
     // Responder half on B: accept_bi demuxing DHT_REQ.
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let alive = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (_store_tx, store_rx) =
-        tokio::sync::mpsc::unbounded_channel::<connectome_discovery::announce::Announce>();
-    let responder = tokio::spawn(connectome_runtime::backends::dht::dht_task(
+    // B serves inbound DHT through the demuxer (the accept_bi owner —
+    // dht_task's responder scanner moved there; final-review I1).
+    let responder = tokio::spawn(connectome_runtime::backends::demux::demux_task(
         Arc::clone(&b),
-        store_rx,
         stop_rx.clone(),
         Arc::clone(&alive),
     ));
@@ -215,4 +214,92 @@ async fn dht_exchange_roundtrip() {
     let _ = (&resp, DHT_REQ, px_wire::write_frame);
     let _ = stop_tx.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(2), responder).await;
+}
+
+// -- lookup-side pin (final-review C1): a self-consistent but wrongly
+// signed record coming back over FIND_VALUE must enter neither the
+// found set nor the cache — the lookup side re-verifies like STORE.
+// The serve side already refuses forged STOREs (pin 8 above); this is
+// the mirrored hole a lying FIND_VALUE replier would walk through.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forged_find_value_reply_inserts_nothing() {
+    // A (lookup initiator) ↔ B (FIND_VALUE replier). B's cache holds a
+    // record signed by B but tampered after signing: self-consistent
+    // (pubkey hashes to its crypto_id), wrong signature. When A runs
+    // iterative_lookup, the reply's records must be refused: nothing
+    // lands in A's cache, none are returned in `found`.
+    let a = embed_rt("la");
+    let b = embed_rt("lb");
+    let bus = Arc::new(Bus::new(16));
+    b.spawn_accept_loop(&bus);
+    a.spawn_accept_loop(&bus);
+    let b_addr = std::net::SocketAddr::from(([127, 0, 0, 1], b.local_addr().unwrap().port()));
+    let b_id = b.crypto_id();
+    tokio::task::yield_now().await;
+    let handle = connectome_session::session::connect(
+        a.endpoint(),
+        b_id.clone(),
+        vec![b_addr],
+        &a.profile.secret,
+    )
+    .await
+    .expect("A→B connect");
+    a.session_up(handle);
+    a.watch_session(handle2(&a, &b_id), Arc::clone(&bus));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Seed B's cache with the forged record: B signs its own announce,
+    // then we tamper the addresses (decode ok, verify fails).
+    let mut forged = signed_own(&b, b.local_addr().unwrap());
+    forged.addresses = vec!["10.9.9.9:9".parse().unwrap()];
+    assert!(!forged.verify(), "fixture is forged");
+    assert!(announce::is_self_consistent(&forged), "but self-consistent");
+    {
+        let mut cache = b.profile.cache.lock().unwrap();
+        cache
+            .insert(
+                forged.clone(),
+                connectome_discovery::Source::Dht,
+                connectome_node::runtime::now_secs(),
+            )
+            .expect("fixture rides the same hole into B's cache");
+    }
+
+    // B serves FIND_VALUE with a responder task.
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let alive = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // B serves inbound DHT through the demuxer (the accept_bi owner —
+    // dht_task's responder scanner moved there; final-review I1).
+    let responder = tokio::spawn(connectome_runtime::backends::demux::demux_task(
+        Arc::clone(&b),
+        stop_rx.clone(),
+        Arc::clone(&alive),
+    ));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // A looks up B's id — B is the nearest (only) contact; the reply
+    // carries the forged record.
+    let mut table = RoutingTable::new(a.crypto_id());
+    table.note(&b_id);
+    let found = connectome_runtime::backends::dht::iterative_lookup(&a, &mut table, &b_id).await;
+    assert!(
+        found.iter().all(|f| f.encode() != forged.encode()),
+        "forged record never enters the found set"
+    );
+    let poisoned = {
+        let cache = a.profile.cache.lock().unwrap();
+        cache.lookup(&b_id).iter().any(|h| {
+            h.addresses
+                .iter()
+                .any(|ad| *ad == "10.9.9.9:9".parse::<std::net::SocketAddr>().unwrap())
+        })
+    };
+    assert!(!poisoned, "forged record never enters A's cache");
+    let _ = stop_tx.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(2), responder).await;
+}
+
+fn handle2(a: &Arc<ProfileRuntime>, b_id: &HashCite) -> connectome_session::session::SessionHandle {
+    a.session_get(b_id).expect("session present")
 }

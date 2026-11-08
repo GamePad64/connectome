@@ -153,6 +153,12 @@ pub async fn px_exchange(
     {
         let mut cache = rt.profile.cache.lock().expect("cache");
         for a in announces {
+            // Verify-before-store on the lookup side too: the cache's
+            // insert gates check self-consistency, not the signature —
+            // a lying replier must not poison the cache.
+            if !a.verify() {
+                continue;
+            }
             if cache.insert(a, Source::Px, now).is_ok() {
                 inserted += 1;
             }

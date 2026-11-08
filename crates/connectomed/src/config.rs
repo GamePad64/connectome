@@ -53,10 +53,13 @@ pub struct OriginToml {
 impl DiscoveryToml {
     /// Fold into a RuntimeConfig. `first_profile` carries the host
     /// singletons (mDNS registration, the origin) — later profiles
-    /// never do (spec §2: one mdns/origin per host).
+    /// never do (spec §2: one mdns/origin per host). `is_relay`
+    /// flips `px_responder` off: the relay role owns `accept_bi` for
+    /// PX (one block, one owner — final-review I2).
     pub fn into_runtime_cfg(
         &self,
         first_profile: bool,
+        is_relay: bool,
     ) -> Result<connectome_runtime::config::RuntimeConfig, String> {
         let nat = match self.nat.as_deref() {
             None | Some("auto") => connectome_runtime::config::NatMode::Auto,
@@ -101,7 +104,10 @@ impl DiscoveryToml {
         Ok(connectome_runtime::config::RuntimeConfig {
             mdns: self.mdns.unwrap_or(true) && first_profile,
             px_secs: self.px_secs.unwrap_or(5),
-            px_responder: true,
+            // The relay role owns accept_bi for PX (one block, one
+            // owner) — the demuxer must not race it. `is_relay`
+            // carries `cfg.relay` (build_discovery knows it).
+            px_responder: !is_relay,
             dht: self.dht.unwrap_or(true),
             nat,
             origin: if first_profile { origin } else { None },

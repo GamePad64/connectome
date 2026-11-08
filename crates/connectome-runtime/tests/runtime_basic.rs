@@ -262,3 +262,60 @@ async fn auto_falls_back_to_embed() {
     assert_eq!(status.mode, "embed");
     runtime.stop().await;
 }
+
+// -- final-review I5: the daemon config validates `transport = "h3"`,
+// README documents it, STATUS claims dsrv server mode landed — the
+// runtime must actually BUILD an h3 origin, not refuse by name (the
+// h3 server exists and passes conformance as a library).
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn h3_origin_builds_and_stops() {
+    let rt =
+        Arc::new(ProfileRuntime::bind(Profile::create("t-h3", &tmpdir("h3")).unwrap(), 0).unwrap());
+    let (runtime, _handle) = Runtime::build(
+        RuntimeConfig {
+            mode: Mode::Embed,
+            mdns: false,
+            dht: false,
+            px_secs: 0,
+            origin: Some(connectome_runtime::config::DsrvOriginCfg {
+                bind: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                transport: connectome_runtime::config::DsrvTransport::H3,
+            }),
+            ..RuntimeConfig::default()
+        },
+        Arc::clone(&rt),
+    )
+    .expect("h3 origin builds (no named refusal)");
+    runtime.stop().await;
+}
+
+// -- final-review I6: a set admission policy is a NAMED refusal at
+// build until the members-only wiring lands — never silently-open
+// admission (spec §8).
+
+#[tokio::test]
+async fn set_policy_is_named_refusal_not_silent_open() {
+    let rt = Arc::new(
+        ProfileRuntime::bind(Profile::create("t-pol", &tmpdir("pol")).unwrap(), 0).unwrap(),
+    );
+    let err = Runtime::build(
+        RuntimeConfig {
+            mode: Mode::Embed,
+            mdns: false,
+            dht: false,
+            px_secs: 0,
+            policy: Some(Arc::new(connectome_discovery::policy::StaticPolicy::new(
+                vec![],
+            ))),
+            ..RuntimeConfig::default()
+        },
+        Arc::clone(&rt),
+    )
+    .err()
+    .expect("policy refuses");
+    assert!(
+        matches!(err, connectome_runtime::runtime::BuildError::Malformed(ref m) if m.contains("policy")),
+        "names the seam: {err:?}"
+    );
+}

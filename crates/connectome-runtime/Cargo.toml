@@ -22,7 +22,7 @@ connectome-session = { path = "../connectome-session" }
 quinn.workspace = true
 # Origin + client arms ride dsrv; h3 transport behind this crate's own
 # feature.
-connectome-dsrv = { path = "../connectome-dsrv", default-features = false, features = ["http1", "client"] }
+connectome-dsrv = { path = "../connectome-dsrv", default-features = false, features = ["h3", "http1", "client"] }
 # Client type lives in RuntimeConfig (`dsrv_client`) and PublishSinks;
 # `build_default_client` composes the production transport here.
 hclient = { path = "../../../../hclient/crates/hclient", default-features = false }

@@ -12,7 +12,7 @@ fn discovery_defaults() {
     assert!(cfg.discovery.mdns.is_none());
     let rt = cfg
         .discovery
-        .into_runtime_cfg(true)
+        .into_runtime_cfg(true, false)
         .unwrap_or_else(|e| panic!("defaults build: {e}"));
     assert!(rt.mdns, "mdns defaults on");
     assert_eq!(rt.px_secs, 5, "px defaults 5s");
@@ -41,7 +41,7 @@ transport = "http1"
     .expect("parse");
     let rt = cfg
         .discovery
-        .into_runtime_cfg(true)
+        .into_runtime_cfg(true, false)
         .unwrap_or_else(|e| panic!("builds: {e}"));
     assert!(!rt.mdns);
     assert_eq!(rt.px_secs, 11);
@@ -63,7 +63,10 @@ transport = "http1"
 fn discovery_malformed_refused_by_name() {
     // nat "turbo" → Err naming nat.
     let toml: DiscoveryToml = toml::from_str(r#"nat = "turbo""#).expect("toml ok (string)");
-    let err = toml.into_runtime_cfg(true).err().expect("nat refused");
+    let err = toml
+        .into_runtime_cfg(true, false)
+        .err()
+        .expect("nat refused");
     assert!(err.contains("nat"), "names the field: {err}");
 
     // transport "h2" → Err naming transport.
@@ -72,7 +75,7 @@ fn discovery_malformed_refused_by_name() {
             .or_else(|_| toml::from_str(r#"origin = { bind = "127.0.0.1:1", transport = "h2" }"#))
             .expect("toml ok");
     let err = toml
-        .into_runtime_cfg(true)
+        .into_runtime_cfg(true, false)
         .err()
         .expect("transport refused");
     assert!(err.contains("transport"), "names the field: {err}");
@@ -80,14 +83,40 @@ fn discovery_malformed_refused_by_name() {
     // Unparseable bind → Err naming bind.
     let toml: DiscoveryToml =
         toml::from_str(r#"origin = { bind = "not-an-addr", transport = "h3" }"#).expect("toml ok");
-    let err = toml.into_runtime_cfg(true).err().expect("bind refused");
+    let err = toml
+        .into_runtime_cfg(true, false)
+        .err()
+        .expect("bind refused");
     assert!(err.contains("bind"), "names the field: {err}");
 
     // Bad dsrv URL → Err naming the entry.
     let toml: DiscoveryToml = toml::from_str(r#"dsrv_urls = ["not-a-url"]"#).expect("toml ok");
-    let err = toml.into_runtime_cfg(true).err().expect("url refused");
+    let err = toml
+        .into_runtime_cfg(true, false)
+        .err()
+        .expect("url refused");
     assert!(
         err.contains("dsrv_urls") && err.contains("not-a-url"),
         "names field and entry: {err}"
     );
+}
+
+#[test]
+fn relay_flips_px_responder_off() {
+    // Final-review I2: the relay role owns accept_bi for PX — a
+    // relay-configured daemon must NOT also run the demuxer's PX
+    // responder (one block, one owner). Non-relay keeps it on.
+    let cfg = parse("[discovery]\n").expect("parse");
+    let rt = cfg
+        .discovery
+        .into_runtime_cfg(true, false)
+        .unwrap_or_else(|e| panic!("non-relay builds: {e}"));
+    assert!(rt.px_responder, "non-relay answers PX");
+
+    let cfg = parse("[discovery]\n").expect("parse");
+    let rt = cfg
+        .discovery
+        .into_runtime_cfg(true, true)
+        .unwrap_or_else(|e| panic!("relay builds: {e}"));
+    assert!(!rt.px_responder, "relay leaves PX to the relay role");
 }

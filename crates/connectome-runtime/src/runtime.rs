@@ -208,6 +208,16 @@ impl Runtime {
         cfg: RuntimeConfig,
         rt: Arc<ProfileRuntime>,
     ) -> Result<(Runtime, Handle), BuildError> {
+        // A set policy must never silently mean open admission —
+        // name the seam until the members-only follow-up wires it
+        // (final-review I6; spec §8's admission law).
+        if cfg.policy.is_some() {
+            return Err(BuildError::Malformed(
+                "policy: admission policy lands with the members-only wiring (meshveil \
+                 consumption); refuse-to-be-ignored beats silently-open"
+                    .to_string(),
+            ));
+        }
         let mode = match cfg.mode {
             Mode::Embed => Mode::Embed,
             // Attach: the daemon must answer the discovery probe —
@@ -287,6 +297,19 @@ impl Runtime {
         // a *server*, not automatically a publish target — publishing
         // to self is a no-op the round would skip anyway (the record
         // is already in the local cache).
+        // The shared client composes ONCE, before any URL work — a
+        // TLS-composition failure is a named refusal at build (spec
+        // §10), never a panic mid-URL (final-review I7).
+        let default_client = match &cfg.dsrv_client {
+            Some(_) => None,
+            None => {
+                if cfg.dsrv_urls.is_empty() {
+                    None
+                } else {
+                    Some(build_default_client()?)
+                }
+            }
+        };
         let dsrv_sinks: Vec<(String, connectome_dsrv::client::DsrvClient)> = cfg
             .dsrv_urls
             .iter()
@@ -296,9 +319,11 @@ impl Runtime {
                     .map(|base| {
                         let client = match &cfg.dsrv_client {
                             Some(c) => connectome_dsrv::client::DsrvClient::new(Arc::clone(c)),
-                            None => connectome_dsrv::client::DsrvClient::new(
-                                build_default_client().expect("default client composes"),
-                            ),
+                            None => connectome_dsrv::client::DsrvClient::new(Arc::clone(
+                                default_client
+                                    .as_ref()
+                                    .expect("composed above when urls exist"),
+                            )),
                         };
                         (base, client)
                     })
@@ -354,18 +379,27 @@ impl Runtime {
             ));
         }
 
-        // PX backend (Task 7): full unless the daemon said the relay
-        // role owns accept_bi (px_responder: false → RequestOnly).
+        // PX backend (Task 7): the requester half only. The inbound
+        // responder lives in the demuxer below — one accept_bi owner
+        // per peer for PX and DHT together (final-review I1: two
+        // racing accept loops dropped the loser's requests).
         if cfg.px_secs > 0 {
-            let mode = if cfg.px_responder {
-                crate::backends::px::PxMode::Full
-            } else {
-                crate::backends::px::PxMode::RequestOnly
-            };
             tokio::spawn(crate::backends::px::px_task(
                 Arc::clone(&rt),
                 cfg.px_secs,
-                mode,
+                crate::backends::px::PxMode::RequestOnly,
+                stop_rx.clone(),
+                Arc::clone(&live),
+            ));
+        }
+
+        // Inbound demuxer (final-review I1): owns accept_bi per peer,
+        // routing PX_REQ and DHT_REQ by tag. Spawned when either verb
+        // is wanted — `px_responder: false` (the relay role owns
+        // accept_bi for PX) with `dht: false` disables it entirely.
+        if (cfg.px_secs > 0 && cfg.px_responder) || cfg.dht {
+            tokio::spawn(crate::backends::demux::demux_task(
+                Arc::clone(&rt),
                 stop_rx.clone(),
                 Arc::clone(&live),
             ));
@@ -489,8 +523,45 @@ fn spawn_origin(
             });
             Ok(addr)
         }
-        DsrvTransport::H3 => Err(BuildError::Malformed(
-            "h3 origin transport lands with its composition task; use Http1".to_string(),
-        )),
+        DsrvTransport::H3 => {
+            // Same block_in_place shape as the HTTP/1.1 arm: the h3
+            // endpoint's bind happens inside `serve_h3` before its
+            // first await, so failures surface by name here (spec
+            // §10 — build is the only named-failure point). The
+            // endpoint speaks a self-signed cert (the origin holds
+            // records, never keys); fronted deployments terminate
+            // TLS at their edge and use Http1 instead.
+            let handle = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(connectome_dsrv::origin::serve_h3(
+                    connectome_dsrv::origin::OriginConfig {
+                        bind: cfg.bind,
+                        store_capacity: ORIGIN_CAPACITY,
+                    },
+                ))
+            })
+            .map_err(|e| match e {
+                connectome_dsrv::origin::OriginError::Bind(io) => BuildError::Bind(io.to_string()),
+            })?;
+            let addr = handle.local_addr;
+            live.fetch_add(1, Ordering::SeqCst);
+            let guard = TaskGuard {
+                live: Arc::clone(live),
+            };
+            tokio::spawn(async move {
+                let _guard = guard;
+                let mut word = stop_rx;
+                loop {
+                    tokio::select! {
+                        _ = word.changed() => {
+                            if *word.borrow() {
+                                handle.stop();
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+            Ok(addr)
+        }
     }
 }

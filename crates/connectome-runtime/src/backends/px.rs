@@ -35,48 +35,15 @@ pub async fn px_task(
 ) {
     let _guard = crate::runtime::TaskGuard::new(Arc::clone(&alive));
 
-    // Responder half: one accept loop per live peer, demuxing
-    // PX_REQ-tagged streams (moved from px_wire's responder loop).
-    let responder = if mode == PxMode::Full {
-        let rt = Arc::clone(&rt);
-        let mut stop = stop_rx.clone();
-        Some(tokio::spawn(async move {
-            let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
-            let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
-            loop {
-                tokio::select! {
-                    _ = stop.changed() => {
-                        if *stop.borrow() { break; }
-                    }
-                    _ = tick.tick() => {
-                        for peer_id in rt.peer_ids() {
-                            let mut key = [0u8; 66];
-                            let n = peer_id.encode(&mut key).expect("cite");
-                            let key = key[..n].to_vec();
-                            if !seen.insert(key) {
-                                continue;
-                            }
-                            let Some(handle) = rt.session_get(&peer_id) else {
-                                continue;
-                            };
-                            let rt = Arc::clone(&rt);
-                            tokio::spawn(async move {
-                                serve_px_on_peer(rt, handle).await;
-                            });
-                        }
-                        seen.retain(|k| {
-                            connectome_crypto::hashcite::HashCite::decode(k)
-                                .ok()
-                                .map(|(c, _)| rt.session_get(&c).is_some())
-                                .unwrap_or(false)
-                        });
-                    }
-                }
-            }
-        }))
-    } else {
-        None
-    };
+    // Responder half: standalone only. The runtime never spawns it —
+    // `backends::demux` is the one accept_bi owner for PX and DHT
+    // together, and a second accept loop here would steal QUIC
+    // delivers from it (final-review I1: the loser's requests were
+    // dropped and the requester hung to timeout). Tests spawn
+    // `px_task(Full)` alone to exercise the PX responder in
+    // isolation; `Full` and `RequestOnly` are behaviorally identical
+    // inside this task now.
+    let _ = mode;
 
     // Requester half: periodic px_exchange per live peer.
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(secs.max(1)));
@@ -94,41 +61,6 @@ pub async fn px_task(
             }
         }
     }
-
-    if let Some(r) = responder {
-        r.abort();
-    }
-}
-
-/// Per-peer inbound responder loop (moved from px_wire).
-async fn serve_px_on_peer(rt: Arc<ProfileRuntime>, peer: SessionHandle) {
-    let conn = peer.connection().clone();
-    loop {
-        let (tx, rx) = match conn.accept_bi().await {
-            Ok(s) => s,
-            Err(_) => break,
-        };
-        let rt = Arc::clone(&rt);
-        tokio::spawn(async move {
-            let _ = handle_inbound_px(rt, tx, rx).await;
-        });
-    }
-}
-
-async fn handle_inbound_px(
-    rt: Arc<ProfileRuntime>,
-    tx: quinn::SendStream,
-    mut rx: quinn::RecvStream,
-) -> Result<(), SessionError> {
-    let frame = px_wire::read_frame(&mut rx).await?;
-    let Some((&tag, body)) = frame.split_first() else {
-        return Err(SessionError::Protocol);
-    };
-    if tag != px_wire::PX_REQ {
-        // Not PX — leave it (other demuxers own other tags).
-        return Ok(());
-    }
-    px_wire::answer_px_request(rt, tx, body).await
 }
 
 /// One-shot PX: open bi on `peer`, ask for up to `want` records we

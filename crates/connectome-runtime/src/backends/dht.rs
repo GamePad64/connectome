@@ -221,43 +221,10 @@ pub async fn dht_task(
     let _guard = crate::runtime::TaskGuard::new(Arc::clone(&alive));
 
     let mut table = RoutingTable::new(rt.crypto_id());
-    // Responder half: one accept loop per live peer — spawned as
-    // peers appear (PX responder's 200ms scan pattern).
-    let responder_rt = Arc::clone(&rt);
-    let mut responder_stop = stop_rx.clone();
-    let responder = tokio::spawn(async move {
-        let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
-        loop {
-            tokio::select! {
-                _ = responder_stop.changed() => {
-                    if *responder_stop.borrow() { break; }
-                }
-                _ = tick.tick() => {
-                    for peer_id in responder_rt.peer_ids() {
-                        let mut key = [0u8; 66];
-                        let n = peer_id.encode(&mut key).expect("cite");
-                        if !seen.insert(key[..n].to_vec()) {
-                            continue;
-                        }
-                        let Some(handle) = responder_rt.session_get(&peer_id) else {
-                            continue;
-                        };
-                        let rt = Arc::clone(&responder_rt);
-                        tokio::spawn(async move {
-                            serve_dht_on_peer(rt, handle).await;
-                        });
-                    }
-                    seen.retain(|k| {
-                        HashCite::decode(k)
-                            .ok()
-                            .map(|(c, _)| responder_rt.session_get(&c).is_some())
-                            .unwrap_or(false)
-                    });
-                }
-            }
-        }
-    });
+    // The responder half lives in backends::demux (one accept_bi
+    // owner per peer for PX and DHT together — a second accept loop
+    // here would steal QUIC delivers from it and drop the loser's
+    // requests). This task is join/refresh/STORE only.
 
     // Join/refresh loop: seed contacts from the cache (the crumbs
     // PX/mDNS/dsrv left), note every session peer, join. Leaf mode
@@ -319,45 +286,26 @@ pub async fn dht_task(
         }
     }
 
-    responder.abort();
+    // (the responder half moved to backends::demux — nothing to abort)
 }
 
-/// Per-peer inbound responder loop: accept_bi, demux DHT_REQ, serve,
-/// reply framed. Non-DHT tags are left for their demuxers.
-async fn serve_dht_on_peer(rt: Arc<ProfileRuntime>, peer: SessionHandle) {
-    let conn = peer.connection().clone();
-    loop {
-        let (mut tx, mut rx) = match conn.accept_bi().await {
-            Ok(s) => s,
-            Err(_) => break,
-        };
-        let rt = Arc::clone(&rt);
-        tokio::spawn(async move {
-            let frame = match px_wire::read_frame(&mut rx).await {
-                Ok(f) => f,
-                Err(_) => return,
-            };
-            let Some((&tag, body)) = frame.split_first() else {
-                return;
-            };
-            if tag != DHT_REQ {
-                return; // not ours — other demuxers own other tags
-            }
-            let mut contacts = rt.peer_ids();
-            {
-                let cache = rt.profile.cache.lock().expect("cache lock");
-                contacts.extend(cache_ids(&cache));
-            }
-            contacts.retain(|c| *c != rt.crypto_id());
-            contacts = dedup_cites(contacts);
-            let now = connectome_node::runtime::now_secs();
-            let resp = {
-                let mut cache = rt.profile.cache.lock().expect("cache lock");
-                serve_dht_body(body, &mut cache, &contacts, now)
-            };
-            let _ = px_wire::write_frame(&mut tx, &resp).await;
-        });
+/// Answer one demuxed DHT stream: serve the body, reply framed.
+/// Called by backends::demux (the accept_bi owner); `body` is the
+/// frame after the DHT_REQ tag.
+pub async fn serve_dht_stream(rt: Arc<ProfileRuntime>, mut tx: quinn::SendStream, body: &[u8]) {
+    let mut contacts = rt.peer_ids();
+    {
+        let cache = rt.profile.cache.lock().expect("cache lock");
+        contacts.extend(cache_ids(&cache));
     }
+    contacts.retain(|c| *c != rt.crypto_id());
+    contacts = dedup_cites(contacts);
+    let now = connectome_node::runtime::now_secs();
+    let resp = {
+        let mut cache = rt.profile.cache.lock().expect("cache lock");
+        serve_dht_body(body, &mut cache, &contacts, now)
+    };
+    let _ = px_wire::write_frame(&mut tx, &resp).await;
 }
 
 // -- lookup + join ------------------------------------------------------------
@@ -447,13 +395,18 @@ fn decode_ids(resp: &[u8]) -> Vec<HashCite> {
         .collect()
 }
 
-/// Insert verified records into the cache and the found set. The
-/// cache re-checks signature/self-consistency/expiry at insert (the
-/// same gates STORE uses) — lookup-side trust equals STORE-side.
+/// Insert verified records into the cache and the found set.
+/// Verify-before-store on the lookup side too (spec §8): the cache's
+/// insert gates check self-consistency and expiry, not the composite
+/// signature — a lying FIND_VALUE replier must not poison either the
+/// cache or the answer. Refuse and drop before any insert.
 fn insert_records(rt: &ProfileRuntime, records: Vec<Announce>, found: &mut Vec<Announce>) {
     let now = connectome_node::runtime::now_secs();
     let mut cache = rt.profile.cache.lock().expect("cache lock");
     for a in records {
+        if !a.verify() {
+            continue;
+        }
         if cache.insert(a.clone(), Source::Dht, now).is_ok() {
             found.push(a);
         }
