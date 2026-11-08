@@ -252,3 +252,190 @@ mod h3_arm {
 
 #[cfg(feature = "h3")]
 pub use h3_arm::serve_h3;
+
+#[cfg(feature = "http1")]
+mod http1_arm {
+    use super::{OriginConfig, OriginError, OriginHandle, OriginState, cacheable, route};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::watch;
+
+    /// Header block cap — a request line + headers bigger than this
+    /// refuses before any larger allocation (trivial-DoS bound).
+    const HEAD_CAP: usize = 16 * 1024;
+
+    fn status_text(code: u16) -> &'static str {
+        match code {
+            200 => "OK",
+            400 => "Bad Request",
+            403 => "Forbidden",
+            404 => "Not Found",
+            409 => "Conflict",
+            411 => "Length Required",
+            413 => "Payload Too Large",
+            503 => "Service Unavailable",
+            _ => "Unknown",
+        }
+    }
+
+    /// One request's parse: (method, path, content-length) or None
+    /// (malformed — answer 400 and close).
+    fn parse_head(buf: &[u8]) -> Option<(String, String, Option<usize>)> {
+        let text = std::str::from_utf8(buf).ok()?;
+        let (head, _rest) = text.split_once("\r\n\r\n")?;
+        let mut lines = head.split("\r\n");
+        let request_line = lines.next()?;
+        let mut parts = request_line.split_whitespace();
+        let method = parts.next()?.to_ascii_uppercase();
+        let path = parts.next()?.to_string();
+        // A request line is METHOD SP TARGET SP HTTP/1.x; anything the
+        // parser can't read as such is 400, not route-not-found.
+        let version = parts.next()?;
+        if !version.starts_with("HTTP/1.") {
+            return None;
+        }
+        if !method.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        let mut content_length = None;
+        for line in lines {
+            let Some((name, value)) = line.split_once(':') else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse().ok();
+            }
+        }
+        Some((method, path, content_length))
+    }
+
+    async fn serve_one(state: &OriginState, mut stream: TcpStream) {
+        // Head, bounded: read until the double CRLF or the cap.
+        let mut head_buf = Vec::with_capacity(1024);
+        let mut byte = [0u8; 1];
+        loop {
+            match stream.read(&mut byte).await {
+                Ok(0) => return, // client went away
+                Ok(_) => {
+                    head_buf.push(byte[0]);
+                    if head_buf.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                    if head_buf.len() > HEAD_CAP {
+                        return; // oversize head: just close
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+        let Some((method, path, content_length)) = parse_head(&head_buf) else {
+            let _ = write_response(&mut stream, 400, None, None, Vec::new()).await;
+            return;
+        };
+
+        // Body: exactly Content-Length bytes, bounded by the record cap.
+        let mut body = Vec::new();
+        if let Some(len) = content_length {
+            if len > crate::contract::MAX_RECORD_BYTES {
+                // Answer 413 without reading the rest; close after.
+                let _ = write_response(
+                    &mut stream,
+                    crate::contract::Refusal::Oversize.status(),
+                    None,
+                    None,
+                    Vec::new(),
+                )
+                .await;
+                let _ = stream.shutdown().await;
+                return;
+            }
+            let mut chunk = [0u8; 4096];
+            while body.len() < len {
+                match stream.read(&mut chunk).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let room = len - body.len();
+                        body.extend_from_slice(&chunk[..n.min(room)]);
+                    }
+                    Err(_) => return,
+                }
+            }
+        }
+
+        let (status, ctype, cache, payload) = route(state, &method, &path, &body);
+        let _ = write_response(&mut stream, status, ctype, cache.as_deref(), payload).await;
+    }
+
+    async fn write_response(
+        stream: &mut TcpStream,
+        status: u16,
+        ctype: Option<&'static str>,
+        cache: Option<&str>,
+        payload: Vec<u8>,
+    ) -> std::io::Result<()> {
+        let mut head = format!(
+            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+            status,
+            status_text(status),
+            payload.len()
+        );
+        if let Some(ct) = ctype {
+            head.push_str(&format!("Content-Type: {ct}\r\n"));
+        }
+        if cacheable(status)
+            && let Some(cc) = cache
+        {
+            head.push_str(&format!("Cache-Control: {cc}\r\n"));
+        }
+        head.push_str("\r\n");
+        stream.write_all(head.as_bytes()).await?;
+        if !payload.is_empty() {
+            stream.write_all(&payload).await?;
+        }
+        stream.flush().await?;
+        let _ = stream.shutdown().await;
+        Ok(())
+    }
+
+    /// Serve dsrv over plain HTTP/1.1 (one exchange per connection) until
+    /// the stop word fires. TLS at this arm is the CDN front's job — the
+    /// origin sits behind it (spec §7 profiles).
+    pub async fn serve_http1(cfg: OriginConfig) -> Result<OriginHandle, OriginError> {
+        let listener = TcpListener::bind(cfg.bind)
+            .await
+            .map_err(OriginError::Bind)?;
+        let local_addr = listener
+            .local_addr()
+            .map_err(OriginError::Bind)?;
+        let state = Arc::new(OriginState::new(cfg.store_capacity));
+        let (stop_tx, mut stop_rx) = watch::channel(false);
+
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = stop_rx.changed() => {
+                        if *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    accepted = listener.accept() => {
+                        let Ok((stream, _)) = accepted else { continue };
+                        let conn_state = Arc::clone(&state);
+                        tokio::spawn(async move {
+                            serve_one(&conn_state, stream).await;
+                        });
+                    }
+                }
+            }
+        });
+
+        Ok(OriginHandle {
+            local_addr,
+            stop_tx,
+        })
+    }
+}
+
+#[cfg(feature = "http1")]
+pub use http1_arm::serve_http1;
