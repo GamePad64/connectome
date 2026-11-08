@@ -39,6 +39,10 @@ pub struct Fixtures {
     /// The a1/a2 signing secret — a pass that needs a bumped refresh of
     /// the same identity re-signs with this (capacity row, core only).
     pub sk: std::sync::Arc<CompositeSecretKey>,
+    /// The "now" the fixtures are anchored to. The table passes it to
+    /// the origin under test where the transport allows a clock; a wire
+    /// origin uses its own clock — same value, live-built fixtures.
+    pub now: u64,
 }
 
 fn signed(sk: &CompositeSecretKey, signed_at: u64, ttl: u32, addr: &str) -> Announce {
@@ -58,15 +62,16 @@ fn signed(sk: &CompositeSecretKey, signed_at: u64, ttl: u32, addr: &str) -> Anno
     a
 }
 
-/// Build the fixture set. `T0` is the table's "now"; `rng` feeds the
-/// keypairs (the caller's dev-deps own entropy — the lib stays
-/// dependency-honest).
-pub fn fixtures(rng: &mut impl rand_core::CryptoRng) -> Fixtures {
+/// Build the fixture set. `now` is the table's "now" — wire passes hand
+/// the live clock (origins judge freshness on their own time); the pure
+/// core pass may pin a frozen epoch. `rng` feeds the keypairs (the
+/// caller's dev-deps own entropy — the lib stays dependency-honest).
+pub fn fixtures_with_now(rng: &mut impl rand_core::CryptoRng, now: u64) -> Fixtures {
     let (sk, _) = generate_keypair(rng);
     let sk = std::sync::Arc::new(sk);
-    let a1 = signed(&sk, contract::T0, 3600, "10.0.0.1:1234");
+    let a1 = signed(&sk, now, 3600, "10.0.0.1:1234");
     let a1_key = to_hex(&a1.crypto_id);
-    let mut a2 = signed(&sk, contract::T0 + 1, 3600, "10.0.0.1:1234");
+    let mut a2 = signed(&sk, now + 1, 3600, "10.0.0.1:1234");
     a2.addresses = vec!["10.0.0.2:1234".parse().unwrap()];
     a2.sign(&sk);
 
@@ -74,9 +79,9 @@ pub fn fixtures(rng: &mut impl rand_core::CryptoRng) -> Fixtures {
     let last = forged_bytes.len() - 1;
     forged_bytes[last] ^= 0xFF; // corrupt the signature's last byte
 
-    let expired = signed(&sk, contract::T0 - 7200, 60, "10.0.0.1:1234").encode();
+    let expired = signed(&sk, now - 7200, 60, "10.0.0.1:1234").encode();
     let (sk_other, _) = generate_keypair(rng);
-    let other = signed(&sk_other, contract::T0, 3600, "10.0.0.1:1234");
+    let other = signed(&sk_other, now, 3600, "10.0.0.1:1234");
     let other_key = to_hex(&other.crypto_id);
 
     // A well-formed hex68 key nothing in this fixture set ever claims.
@@ -94,7 +99,13 @@ pub fn fixtures(rng: &mut impl rand_core::CryptoRng) -> Fixtures {
         miss_key,
         oversize: vec![0u8; contract::MAX_RECORD_BYTES + 1],
         sk,
+        now,
     }
+}
+
+/// Wire-pass convenience: fixtures anchored to the live clock.
+pub fn fixtures(rng: &mut impl rand_core::CryptoRng) -> Fixtures {
+    fixtures_with_now(rng, contract::now_secs())
 }
 
 /// Run all nine rows. Panics (test asserts) on the first violated row.

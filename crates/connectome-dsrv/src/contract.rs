@@ -22,6 +22,17 @@ pub const NEGATIVE_TTL_SECS: u64 = 30;
 /// The fixture epoch the conformance table is built against.
 pub const T0: u64 = 1_700_000_000;
 
+/// The table's "now": the wall clock. Records carry absolute `signed_at`,
+/// and origins judge freshness on their own clock — a frozen epoch would
+/// make every live fixture stale on the wire. `T0` stays for core-only
+/// tests that own their clock.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// One stored record: the decoded announce, its exact wire bytes (GET
 /// returns bytes, never re-encodings), and the derived expiry.
 #[derive(Debug, Clone)]
