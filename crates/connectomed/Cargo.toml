@@ -22,6 +22,8 @@ connectome-node = { path = "../connectome-node" }
 # ipc_transport moved into the runtime's attach module; the lib.rs
 # re-export keeps ctl + tests compiling untouched.
 connectome-runtime = { path = "../connectome-runtime" }
+# [discovery.origin] / dsrv_urls validation (normalize_base).
+connectome-dsrv = { path = "../connectome-dsrv" }
 connectome-session = { path = "../connectome-session" }
 dcbor.workspace = true
 tokio.workspace = true

@@ -14,6 +14,101 @@ pub struct Config {
     /// (spec §8, plan 7 Task 3). Default off so plain clients stay quiet.
     #[serde(default)]
     pub relay: bool,
+    /// Discovery plane (plan: discovery runtime). Defaults build the
+    /// quiet discoverable node; malformed values are named refusals
+    /// at start (spec §10).
+    #[serde(default)]
+    pub discovery: DiscoveryToml,
+}
+
+/// The `[discovery]` table. Every field optional; absence means the
+/// runtime default. `into_runtime_cfg` folds it into a RuntimeConfig,
+/// refusing bad values by name.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct DiscoveryToml {
+    #[serde(default)]
+    pub mdns: Option<bool>,
+    #[serde(default)]
+    pub px_secs: Option<u64>,
+    #[serde(default)]
+    pub dht: Option<bool>,
+    /// "auto" | "off" (default "auto").
+    #[serde(default)]
+    pub nat: Option<String>,
+    /// Embedded dsrv origin: { bind = "ip:port", transport = "h3" | "http1" }.
+    #[serde(default)]
+    pub origin: Option<OriginToml>,
+    #[serde(default)]
+    pub dsrv_urls: Option<Vec<String>>,
+}
+
+/// The `[discovery.origin]` table.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct OriginToml {
+    pub bind: String,
+    /// "h3" | "http1".
+    pub transport: String,
+}
+
+impl DiscoveryToml {
+    /// Fold into a RuntimeConfig. `first_profile` carries the host
+    /// singletons (mDNS registration, the origin) — later profiles
+    /// never do (spec §2: one mdns/origin per host).
+    pub fn into_runtime_cfg(
+        &self,
+        first_profile: bool,
+    ) -> Result<connectome_runtime::config::RuntimeConfig, String> {
+        let nat = match self.nat.as_deref() {
+            None | Some("auto") => connectome_runtime::config::NatMode::Auto,
+            Some("off") => connectome_runtime::config::NatMode::Off,
+            Some(other) => {
+                return Err(format!(
+                    "discovery.nat: unknown value {other:?} (want \"auto\" or \"off\")"
+                ));
+            }
+        };
+        let origin = match &self.origin {
+            None => None,
+            Some(o) => {
+                let bind: std::net::SocketAddr = o.bind.parse().map_err(|e| {
+                    format!("discovery.origin.bind: cannot parse {:?}: {e}", o.bind)
+                })?;
+                let transport = match o.transport.as_str() {
+                    "h3" => connectome_runtime::config::DsrvTransport::H3,
+                    "http1" => connectome_runtime::config::DsrvTransport::Http1,
+                    other => {
+                        return Err(format!(
+                            "discovery.origin.transport: unknown value {other:?} (want \"h3\" or \"http1\")"
+                        ));
+                    }
+                };
+                Some(connectome_runtime::config::DsrvOriginCfg { bind, transport })
+            }
+        };
+        let dsrv_urls = match &self.dsrv_urls {
+            None => Vec::new(),
+            Some(urls) => {
+                for u in urls {
+                    if connectome_dsrv::client::normalize_base(u).is_err() {
+                        return Err(format!(
+                            "discovery.dsrv_urls: entry {u:?} does not normalize"
+                        ));
+                    }
+                }
+                urls.clone()
+            }
+        };
+        Ok(connectome_runtime::config::RuntimeConfig {
+            mdns: self.mdns.unwrap_or(true) && first_profile,
+            px_secs: self.px_secs.unwrap_or(5),
+            px_responder: true,
+            dht: self.dht.unwrap_or(true),
+            nat,
+            origin: if first_profile { origin } else { None },
+            dsrv_urls,
+            ..connectome_runtime::config::RuntimeConfig::with_defaults()
+        })
+    }
 }
 
 pub fn parse(text: &str) -> Result<Config, toml::de::Error> {

@@ -4,14 +4,11 @@
 //! poll, cache persistence); the IPC accept loop is a blocking thread
 //! feeding the same state.
 
-use connectome_discovery::Source;
 use connectome_gossip::handle::PeerSource;
 use connectome_gossip::handle::{GossipConfig, GossipHandle};
 use connectome_node::endpoint::ProfileRuntime;
 use connectome_node::events::Bus;
-use connectome_node::px_wire;
 use connectome_node::relay_role::{self, BridgeStats};
-use connectome_node::runtime;
 use connectomed::{config, ipc, ipc_transport};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -32,27 +29,39 @@ fn main() {
             profiles,
             listen_port: None,
             relay: false,
+            discovery: config::DiscoveryToml::default(),
         };
         std::fs::write(&cfg_path, config::to_string(&starter).expect("serialize"))
             .expect("write config");
         starter
     };
 
-    // Profiles: load existing seeds; create "default" on first run.
-    // Each profile gets a live listening endpoint (plan-5 completion).
+    // Discovery runtimes (Task 12): one embed runtime per profile, the
+    // FIRST profile carrying the host singletons (mDNS registration,
+    // embedded origin — spec §2). The old ad-hoc signed-announce, mDNS
+    // poll, and PX arms are gone — the runtime's publisher/backends own
+    // them now.
     let mut tiers: HashMap<String, String> = HashMap::new();
     let mut runtimes: Vec<(String, Arc<ProfileRuntime>)> = Vec::new();
-    for name in cfg.profiles.keys() {
-        let seed = dir.join(format!("{name}.seed"));
-        if !seed.exists() {
-            connectome_node::profile::Profile::create(name, &dir).expect("create profile");
-        }
-        let profile = connectome_node::profile::Profile::load(name, &dir).expect("load profile");
-        let port = cfg.listen_port.unwrap_or(0);
-        let rt = ProfileRuntime::bind(profile, port).expect("bind profile endpoint");
-        let rt = Arc::new(rt);
+    let (owned_runtimes, discovery_handles) = {
+        let tok = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let _enter = tok.enter();
+        let pairs =
+            connectomed::build::build_discovery(&dir, &cfg, &mut runtimes).unwrap_or_else(|e| {
+                eprintln!("connectomed: {e}");
+                std::process::exit(1);
+            });
+        let (owned, handles): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+        // The driver runtime is the daemon's: it lives (leaked) for the
+        // process's whole life; tasks it spawned keep a handle.
+        std::mem::forget(tok);
+        (owned, handles)
+    };
+    for (name, _) in &runtimes {
         tiers.insert(name.clone(), "open".to_string());
-        runtimes.push((name.clone(), Arc::clone(&rt)));
     }
 
     let rt_tokio = tokio::runtime::Builder::new_multi_thread()
@@ -74,27 +83,14 @@ fn main() {
         runtime: Some(rt_tokio.handle().clone()),
         bus: Some(Arc::clone(&bus)),
         relay: cfg.relay,
-        discovery: None,
+        discovery: Some(
+            runtimes
+                .iter()
+                .enumerate()
+                .map(|(i, (name, _))| (name.clone(), discovery_handles[i].clone()))
+                .collect(),
+        ),
     }));
-
-    // Signed local announce into each profile cache (PX answers + dial self).
-    {
-        let roles = if cfg.relay {
-            connectome_discovery::roles::Roles::client()
-                | connectome_discovery::roles::Roles::relay()
-        } else {
-            connectome_discovery::roles::Roles::client()
-        };
-        for (name, rt) in &runtimes {
-            match ipc::publish_local_announce(rt, roles) {
-                Ok(id) => eprintln!(
-                    "connectomed: announced {name} {}",
-                    connectome_crypto::cryptoid::to_hex(&id)
-                ),
-                Err(e) => eprintln!("connectomed: announce {name} failed: {e}"),
-            }
-        }
-    }
 
     // Gossip ingest loop (v1: default profile's runtime). The ingest
     // task OWNS the GossipHandle — no locking; IPC publish requests
@@ -149,10 +145,6 @@ fn main() {
     });
 
     // Capture the default profile's listen port (OS may have assigned it).
-    let default_listen_port = runtimes
-        .first()
-        .and_then(|(_, rt)| rt.local_addr().ok())
-        .map(|a| a.port());
 
     // Accept loops: one per profile endpoint (bind-proof sessions into
     // the profile's session table, PeerUp on the bus).
@@ -170,31 +162,6 @@ fn main() {
         relay_role::spawn_relay_role(Arc::clone(rt), Arc::clone(&bridge_stats));
         eprintln!("connectomed: relay role enabled on default profile");
     }
-    // PX tick + responders on every profile. When relay is on, the relay
-    // loop already answers PX_REQ; spawn_px still runs the periodic request
-    // half and a second accept is harmless only if relay is off — so skip
-    // the full spawn when relay owns accept_bi, and run request-only… for
-    // v1 simplicity always spawn_px: dual accept_bi races, so only spawn
-    // when relay is off; when relay is on, still need the requester half.
-    for (_, rt) in &runtimes {
-        if cfg.relay {
-            // Requester-only: poll peers and px_exchange (responders via relay demux).
-            let rt = Arc::clone(rt);
-            rt_tokio.spawn(async move {
-                let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
-                loop {
-                    tick.tick().await;
-                    for peer_id in rt.peer_ids() {
-                        if let Some(handle) = rt.session_get(&peer_id) {
-                            let _ = px_wire::px_exchange(&rt, &handle, px_wire::DEFAULT_WANT).await;
-                        }
-                    }
-                }
-            });
-        } else {
-            px_wire::spawn_px(Arc::clone(rt));
-        }
-    }
     // Mirror active bridge count into DaemonState for relay-status IPC.
     {
         let state = Arc::clone(&state);
@@ -210,57 +177,6 @@ fn main() {
             }
         });
     }
-
-    // mDNS poll: register the default profile on the local link, drain
-    // resolved peers into that profile's discovery cache as unsigned
-    // Source::Mdns announces (spec §4.1 — no sig on the wire; Option A).
-    let _mdns_task = runtimes.first().map(|(name, rt)| {
-        let rt = Arc::clone(rt);
-        let default_name = name.clone();
-        let listen_port = default_listen_port.unwrap_or(0);
-        rt_tokio.spawn(async move {
-            let mut mdns = match connectome_discovery::mdns::MdnsDiscovery::new() {
-                Ok(m) => m,
-                Err(e) => {
-                    eprintln!("connectomed: mdns unavailable ({e:?}) — local discovery off");
-                    return;
-                }
-            };
-            let id = rt.crypto_id();
-            if let Err(e) = mdns.register(&id, listen_port, None) {
-                eprintln!("connectomed: mdns register failed for {default_name}: {e:?}");
-            } else {
-                eprintln!("connectomed: mdns registered {default_name} on port {listen_port}");
-            }
-            let Ok(receiver) = mdns.browse() else {
-                eprintln!("connectomed: mdns browse failed");
-                return;
-            };
-            loop {
-                match receiver.recv_timeout(std::time::Duration::from_secs(1)) {
-                    Ok(ev) => {
-                        if let Some(a) =
-                            connectome_discovery::mdns::MdnsDiscovery::record_from_event(&ev)
-                        {
-                            // Skip our own announcement.
-                            if a.crypto_id == id {
-                                continue;
-                            }
-                            let now = runtime::now_secs();
-                            let _ = rt.profile.cache.lock().expect("cache").insert(
-                                a,
-                                Source::Mdns,
-                                now,
-                            );
-                        }
-                    }
-                    Err(_) => {
-                        // timeout tick: keep polling
-                    }
-                }
-            }
-        })
-    });
 
     // IPC transport (UDS on unix, named pipe on windows — plan 6).
     let server = ipc_transport::bind(&dir).expect("bind ipc transport");
@@ -323,21 +239,24 @@ fn main() {
         });
     }
 
-    // Persist on shutdown notification (v1: persist-once; the runtimes
-    // keep running until process exit — sessions die with the process).
+    // Stop on shutdown notification (Task 12): each Runtime::stop
+    // ends its tasks and persists its own cache (the persist law
+    // lives in the runtime now). The origin task ends via the
+    // runtime's stop word.
     {
         let shutdown = Arc::clone(&shutdown);
-        let runtimes_ref = runtimes.clone();
-        let dir_ref = dir.clone();
+        let owned = Arc::new(std::sync::Mutex::new(owned_runtimes));
         rt_tokio.spawn(async move {
             shutdown.notified().await;
-            for (name, rt) in &runtimes_ref {
-                let path = dir_ref.join(format!("{name}.cache.bin"));
-                let guard = rt.profile.cache.lock().expect("cache");
-                match runtime::persist_cache(&guard, &path) {
-                    Ok(()) => eprintln!("connectomed: cache persisted for {name}"),
-                    Err(e) => eprintln!("connectomed: cache persist failed for {name}: {e}"),
-                }
+            // Take (scoped: the guard drops before any await — the
+            // Send law) and stop outside the lock.
+            let taken = owned
+                .lock()
+                .expect("owned runtimes")
+                .drain(..)
+                .collect::<Vec<_>>();
+            for rt in taken {
+                rt.stop().await;
             }
             std::process::exit(0);
         });
