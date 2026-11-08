@@ -1,6 +1,8 @@
 # Discovery runtime — implementation plan (connectome-runtime + connectome-dsrv)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (controller-inline is the standing rule; no implementer subagents) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Status: DONE** (2026-11-09). Commits: `1915866` dsrv pure core; `be4a3bc` h3 origin; `620745c` HTTP/1.1 origin; `1f4327b` DsrvClient; `b629c61` runtime skeleton; `f586189` publisher; `ab33485` mDNS+PX backends; `9a82871` FIND_NODE; `f4a6dd4` DHT overlay; `592c8fa` NAT driver; `6776c30` IPC + attach client; `97e5cde` connectomed thin shell; docs close in the plan-close commit. Ledger rulings live in the (now-deleted) SDD workspace; follow-ups in STATUS.md.
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (controller-inline is the standing rule; no implementer subagents) to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Give discovery a life: `connectome-runtime` owns the publish/lookup cycle (mDNS, PX, DHT overlay, NAT driver, dsrv client, IPC attach), `connectome-dsrv` is the contract-first dsrv origin (pure core + h3 + HTTP/1.1 + hclient client), and connectomed becomes a thin shell over both.
 
@@ -121,7 +123,7 @@ pub async fn run_table<O: TableOrigin>(o: &mut O, fx: &Fixtures);
 
 `handle_put` order of checks (each its own guard): body.len() > MAX_RECORD_BYTES → `Oversize`; path_key not 68-char lowercase hex → `Malformed`; `Announce::decode` fails → `Malformed`; `!a.verify()` → `Forged`; `a.crypto_id != path key` → `KeyMismatch`; `a.expired(now)` → `Expired`; store at capacity and key absent → `Capacity`; existing entry with `signed_at == a.signed_at` → return existing (200 no-op); existing with `signed_at > a.signed_at` → `Stale`; else insert and return the new `Entry`. `handle_get`: parse key; entry absent → None; `expires_at <= now` → None (lazy expiry — the row is left for PUT-time cleanup; serving a dead record is forbidden).
 
-- [ ] **Step 1: Write the failing conformance table + core tests** in `tests/conformance.rs`:
+- [x] **Step 1: Write the failing conformance table + core tests** in `tests/conformance.rs`:
 
 ```rust
 // rows run_table asserts (9, exactly the spec §11 table):
@@ -138,21 +140,21 @@ pub async fn run_table<O: TableOrigin>(o: &mut O, fx: &Fixtures);
 
 Plus core unit tests: `put_then_get_roundtrip_exact_bytes`; `pin_unsigned_announce_refused` (record with `empty_sig()`, otherwise valid → `Err(Forged)`); `pin_key_mismatch_refused`; `pin_stale_not_overwritten`; `get_expired_is_none`; `well_known_shape` (decodes to the four fields).
 
-- [ ] **Step 2: Run — watch it fail**
+- [x] **Step 2: Run — watch it fail**
 
 Run: `cargo test -p connectome-dsrv --test conformance`
 Expected: FAIL — `contract` module / `Store` not implemented yet (compile error naming the missing items).
 
-- [ ] **Step 3: Implement** `contract.rs` + `conformance.rs` (the table drives a `Store` directly for pass 0 via a `CoreOrigin` adapter). Keep the crate dependency-honest: only `connectome-discovery`, `dcbor`, `tokio` (for the async trait), `dev: getrandom, rand_core`.
+- [x] **Step 3: Implement** `contract.rs` + `conformance.rs` (the table drives a `Store` directly for pass 0 via a `CoreOrigin` adapter). Keep the crate dependency-honest: only `connectome-discovery`, `dcbor`, `tokio` (for the async trait), `dev: getrandom, rand_core`.
 
-- [ ] **Step 4: Run — green**
+- [x] **Step 4: Run — green**
 
 Run: `cargo test -p connectome-dsrv && cargo clippy -p connectome-dsrv --all-targets -- -D warnings`
 Expected: PASS, clippy clean.
 
-- [ ] **Step 5: Mutation checks (pins 1–3)** — one at a time, in tree: remove the `a.verify()` check → `pin_unsigned_announce_refused` FAILS; remove the key-equality check → `pin_key_mismatch_refused` FAILS; replace the signed_at comparison with unconditional overwrite → `pin_stale_not_overwritten` FAILS. Revert each; re-run green.
+- [x] **Step 5: Mutation checks (pins 1–3)** — one at a time, in tree: remove the `a.verify()` check → `pin_unsigned_announce_refused` FAILS; remove the key-equality check → `pin_key_mismatch_refused` FAILS; replace the signed_at comparison with unconditional overwrite → `pin_stale_not_overwritten` FAILS. Revert each; re-run green.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Cargo.toml crates/connectome-dsrv/Cargo.toml crates/connectome-dsrv/src crates/connectome-dsrv/tests
@@ -188,11 +190,11 @@ Serve loop: bind quinn endpoint (self-signed rcgen cert — ephemeral, never per
 - `GET /.well-known/dsrv` → 200 + `application/cbor` + `well_known_body`.
 - anything else → 404, no cache headers.
 
-- [ ] **Step 1: Write the failing test** `tests/origin_h3.rs`: a raw h3 loopback client harness (~60 test-only lines, mirroring hclient-native's own usage: quinn endpoint with a dangerous no-verify client config offering ALPN `b"h3"`, `h3::client::builder().build(h3_quinn::Connection::new(conn))`, spawn the driver on `poll_close`, `send_request` + `recv_response` + body read) exposing `async fn h3_request(ep, method, path, body) -> (u16, Vec<u8>)`; a `TableOrigin` adapter over it; test `h3_origin_passes_conformance_table` calls `run_table`. Plus `bind_busy_is_named_error` (bind two servers on one port → second `serve_h3` returns `Err(Bind)`) and `stop_word_ends_server` (after `stop()`, a new connection attempt times out/refuses). The whole file sits behind `#![cfg(feature = "h3")]` — with `h3` in `default`, an undecorated `cargo test -p connectome-dsrv` still compiles it, but the cfg keeps the file honest for `--no-default-features` runs.
+- [x] **Step 1: Write the failing test** `tests/origin_h3.rs`: a raw h3 loopback client harness (~60 test-only lines, mirroring hclient-native's own usage: quinn endpoint with a dangerous no-verify client config offering ALPN `b"h3"`, `h3::client::builder().build(h3_quinn::Connection::new(conn))`, spawn the driver on `poll_close`, `send_request` + `recv_response` + body read) exposing `async fn h3_request(ep, method, path, body) -> (u16, Vec<u8>)`; a `TableOrigin` adapter over it; test `h3_origin_passes_conformance_table` calls `run_table`. Plus `bind_busy_is_named_error` (bind two servers on one port → second `serve_h3` returns `Err(Bind)`) and `stop_word_ends_server` (after `stop()`, a new connection attempt times out/refuses). The whole file sits behind `#![cfg(feature = "h3")]` — with `h3` in `default`, an undecorated `cargo test -p connectome-dsrv` still compiles it, but the cfg keeps the file honest for `--no-default-features` runs.
 
-- [ ] **Step 2: Run — watch it fail.** Run: `cargo test -p connectome-dsrv --test origin_h3` — Expected: FAIL (no `serve_h3`).
+- [x] **Step 2: Run — watch it fail.** Run: `cargo test -p connectome-dsrv --test origin_h3` — Expected: FAIL (no `serve_h3`).
 
-- [ ] **Step 3: Implement** `origin.rs` per the route table. Cargo:
+- [x] **Step 3: Implement** `origin.rs` per the route table. Cargo:
 
 ```toml
 [features]
@@ -208,9 +210,9 @@ client = ["dep:hclient"]
 # bytes/http = optional "1"
 ```
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-dsrv && cargo clippy -p connectome-dsrv --all-targets -- -D warnings` — Expected: PASS (pass 0 + pass 1 over the same table).
+- [x] **Step 4: Run — green.** `cargo test -p connectome-dsrv && cargo clippy -p connectome-dsrv --all-targets -- -D warnings` — Expected: PASS (pass 0 + pass 1 over the same table).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/connectome-dsrv
@@ -232,15 +234,15 @@ git commit -m "dsrv: h3 origin server on quinn (conformance pass 1)"
 
 Hand-rolled minimal HTTP/1.1 responder (house style — the upnp `soap` module already hand-parses HTTP; no hyper/axum): read request line + headers bounded at 16 KiB; parse `Content-Length` (absent on PUT → 411-length behavior: treat as 0 → decode failure → 403); body ≤ `MAX_RECORD_BYTES` else 413 + drain-then-close; respond `HTTP/1.1 <code>` + `Content-Length` + the same cache-control rules + `Connection: close`; close after one exchange (CDN origin-pull is fine with close; keep-alive is a named non-goal). Header sizes and body sizes are bounded **before** allocation grows past them (trivial-DoS bound).
 
-- [ ] **Step 1: Failing tests** `tests/origin_http1.rs`: raw TCP harness `async fn http1_request(addr, method, path, body) -> (u16, Vec<u8>, Option<String cache-control>)`; `http1_origin_passes_conformance_table` (`run_table` again); `bind_busy_is_named_error`; `oversize_put_is_413` (Content-Length 9 KiB); `garbage_request_is_400_or_close` (noise bytes never hang the server).
+- [x] **Step 1: Failing tests** `tests/origin_http1.rs`: raw TCP harness `async fn http1_request(addr, method, path, body) -> (u16, Vec<u8>, Option<String cache-control>)`; `http1_origin_passes_conformance_table` (`run_table` again); `bind_busy_is_named_error`; `oversize_put_is_413` (Content-Length 9 KiB); `garbage_request_is_400_or_close` (noise bytes never hang the server).
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-dsrv --test origin_http1 --features http1` — Expected: FAIL (no `serve_http1`).
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-dsrv --test origin_http1 --features http1` — Expected: FAIL (no `serve_http1`).
 
-- [ ] **Step 3: Implement** `serve_http1` sharing the route function with the h3 arm (one `route(store, method, path, body, now) -> Response` helper both transports call — the contract stays identical by construction).
+- [x] **Step 3: Implement** `serve_http1` sharing the route function with the h3 arm (one `route(store, method, path, body, now) -> Response` helper both transports call — the contract stays identical by construction).
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-dsrv --features http1 && cargo clippy -p connectome-dsrv --all-targets --all-features -- -D warnings` — Expected: PASS (passes 0, 1, 2).
+- [x] **Step 4: Run — green.** `cargo test -p connectome-dsrv --features http1 && cargo clippy -p connectome-dsrv --all-targets --all-features -- -D warnings` — Expected: PASS (passes 0, 1, 2).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/connectome-dsrv
@@ -277,18 +279,18 @@ pub fn normalize_base(base: &str) -> Result<String, ClientError>;  // trims one 
 
 `put` semantics: URL `{base}/v1/kv/{key_hex(a.crypto_id)}`; 200 → `Stored`; 409 → `Stale`; 403/413 → `Err(Refusal::…)` mapped from status; transport error → `Err(Http)`. `get` semantics ("trust no one", spec §8): 200 → `Announce::decode` (fail → `Decode`) → `verify()` (fail → `Forged`) → `expired(now)` → **`Ok(None)`** (the in-flight-expiry rule, Review Focus 1) → else `Ok(Some(a))`; 404 → `Ok(None)`; 403/413 → `Err(Refused)`.
 
-- [ ] **Step 1: Failing tests.** `tests/client_conformance.rs`: build a loopback hclient (danger-accept-invalid-certs — justified in a comment: the record's own signature is the trust anchor per spec §8; origin TLS is transport hygiene only; production CDN fronts use public CAs via `with_platform_verifier`) — one HTTP/1.1 `Native` client and one h3 `Native::http3` client; `TableOrigin` adapters over `DsrvClient` against `serve_http1` and `serve_h3` origins; `client_passes_conformance_table_http1` + `client_passes_conformance_table_h3` (passes 3a/3b). Plus `base_url_normalization` (trailing slash tolerated; `"noscheme.example"` → `Err(BadBase)`) and the Review Focus pin `expired_in_flight_returns_none` (origin serves a record; `get` with `now` past `expires_at` → `Ok(None)`).
+- [x] **Step 1: Failing tests.** `tests/client_conformance.rs`: build a loopback hclient (danger-accept-invalid-certs — justified in a comment: the record's own signature is the trust anchor per spec §8; origin TLS is transport hygiene only; production CDN fronts use public CAs via `with_platform_verifier`) — one HTTP/1.1 `Native` client and one h3 `Native::http3` client; `TableOrigin` adapters over `DsrvClient` against `serve_http1` and `serve_h3` origins; `client_passes_conformance_table_http1` + `client_passes_conformance_table_h3` (passes 3a/3b). Plus `base_url_normalization` (trailing slash tolerated; `"noscheme.example"` → `Err(BadBase)`) and the Review Focus pin `expired_in_flight_returns_none` (origin serves a record; `get` with `now` past `expires_at` → `Ok(None)`).
   `tests/static_mirror.rs`: a dumb test file server (tokio TCP, serves pre-written record bytes at `/v1/kv/<hex68>`, 404 otherwise — zero dsrv code, the spec's static-mirror profile); `dsrv_client_reads_static_mirror` (PUT against a mirror must fail with a non-2xx → `Err`; GET hits).
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-dsrv --features client,http1 --test client_conformance --test static_mirror` — Expected: FAIL (no `DsrvClient`).
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-dsrv --features client,http1 --test client_conformance --test static_mirror` — Expected: FAIL (no `DsrvClient`).
 
-- [ ] **Step 3: Implement** `client.rs`. Dev-deps gain the hclient stack: `hclient = { path = "../../../../hclient/crates/hclient", default-features = false, features = ["dangerous-insecure"] }` + `hclient-native` (feature `http3`), `hclient-rt-tokio`, `hclient-dns`, `hclient-dns-system`, `hclient-tls-rustls` (feature `dangerous-insecure`) — all `dev-dependencies` (the production composition lives in connectome-runtime, Task 5).
+- [x] **Step 3: Implement** `client.rs`. Dev-deps gain the hclient stack: `hclient = { path = "../../../../hclient/crates/hclient", default-features = false, features = ["dangerous-insecure"] }` + `hclient-native` (feature `http3`), `hclient-rt-tokio`, `hclient-dns`, `hclient-dns-system`, `hclient-tls-rustls` (feature `dangerous-insecure`) — all `dev-dependencies` (the production composition lives in connectome-runtime, Task 5).
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-dsrv --all-features && cargo clippy -p connectome-dsrv --all-targets --all-features -- -D warnings` — Expected: PASS — one table, four passes (core, h3 raw, http1 raw, hclient×2).
+- [x] **Step 4: Run — green.** `cargo test -p connectome-dsrv --all-features && cargo clippy -p connectome-dsrv --all-targets --all-features -- -D warnings` — Expected: PASS — one table, four passes (core, h3 raw, http1 raw, hclient×2).
 
-- [ ] **Step 5: Mutation check (Review Focus 1 pin)**: remove the `expired(now)` check in `DsrvClient::get` → `expired_in_flight_returns_none` FAILS. Revert; green.
+- [x] **Step 5: Mutation check (Review Focus 1 pin)**: remove the `expired(now)` check in `DsrvClient::get` → `expired_in_flight_returns_none` FAILS. Revert; green.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add crates/connectome-dsrv
@@ -357,17 +359,17 @@ Build order (spec §10): load cache from `cache_path` (missing file = fresh star
 
 hclient inner-client builder lives here (`fn build_default_client(rt_cfg) -> Result<Arc<hclient::Client>, BuildError>`): `Native::new(Tokio, Rustls::with_platform_verifier()?, Overrides::new(SystemDns::new(Tokio)))` — production TLS verified against public CAs; direct-to-origin self-signed deployments bring their own client via `dsrv_client` (stated plainly in the config docs; the CDN-front is the reference deployment). Stored as `Arc` and handed to the dsrv backend in Task 6.
 
-- [ ] **Step 1: Failing tests** `tests/runtime_basic.rs`: `embed_build_and_stop_roundtrip` (build with a real `ProfileRuntime::bind` on port 0 + `cache_path` in a tempdir; publish own signed record via `Handle`; lookup finds it; `stop()`; cache file exists on disk and reloads via `load_cache`); `pin_stop_word_blocks_publishes` (**pin 7, Handle half**: after `stop()`, `publish` → `Err`, cache unchanged); `stop_joins_origin_task` (**pin 7, task half**: build with `origin: Some(DsrvOriginCfg { bind: 127.0.0.1:0, transport: Http1 })` — runtime enables the dsrv `http1` feature; the origin answers on its port; `tokio::time::timeout(5s, runtime.stop())` completes and the port then refuses connections — the word demonstrably reached the task); `lookup_filters_expired`; `attach_mode_refuses_when_no_daemon` (`Mode::Attach` with no socket → `BuildError::Attach`); `auto_falls_back_to_embed` (no daemon → build succeeds in embed mode; `status().mode == "embed"`).
+- [x] **Step 1: Failing tests** `tests/runtime_basic.rs`: `embed_build_and_stop_roundtrip` (build with a real `ProfileRuntime::bind` on port 0 + `cache_path` in a tempdir; publish own signed record via `Handle`; lookup finds it; `stop()`; cache file exists on disk and reloads via `load_cache`); `pin_stop_word_blocks_publishes` (**pin 7, Handle half**: after `stop()`, `publish` → `Err`, cache unchanged); `stop_joins_origin_task` (**pin 7, task half**: build with `origin: Some(DsrvOriginCfg { bind: 127.0.0.1:0, transport: Http1 })` — runtime enables the dsrv `http1` feature; the origin answers on its port; `tokio::time::timeout(5s, runtime.stop())` completes and the port then refuses connections — the word demonstrably reached the task); `lookup_filters_expired`; `attach_mode_refuses_when_no_daemon` (`Mode::Attach` with no socket → `BuildError::Attach`); `auto_falls_back_to_embed` (no daemon → build succeeds in embed mode; `status().mode == "embed"`).
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime` — Expected: FAIL (crate skeleton only, no API).
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime` — Expected: FAIL (crate skeleton only, no API).
 
-- [ ] **Step 3: Implement** config + runtime + the empty `attach` module placeholder (Client lands Task 11; `Mode::Attach`/`Auto` resolve attach by attempting `connect` — with no attach module yet, `Auto` falls to embed and `Attach` errors, which is exactly what the tests pin).
+- [x] **Step 3: Implement** config + runtime + the empty `attach` module placeholder (Client lands Task 11; `Mode::Attach`/`Auto` resolve attach by attempting `connect` — with no attach module yet, `Auto` falls to embed and `Attach` errors, which is exactly what the tests pin).
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-runtime && cargo clippy -p connectome-runtime --all-targets -- -D warnings` — Expected: PASS.
+- [x] **Step 4: Run — green.** `cargo test -p connectome-runtime && cargo clippy -p connectome-runtime --all-targets -- -D warnings` — Expected: PASS.
 
-- [ ] **Step 5: Mutation checks (pin 7, both halves)**: (a) make `Handle::publish` ignore the stopped flag (always insert) → `pin_stop_word_blocks_publishes` FAILS. (b) remove `stop_rx` from the origin task's select (the word never reaches the task) → `stop_joins_origin_task` FAILS by timeout. Revert both; green.
+- [x] **Step 5: Mutation checks (pin 7, both halves)**: (a) make `Handle::publish` ignore the stopped flag (always insert) → `pin_stop_word_blocks_publishes` FAILS. (b) remove `stop_rx` from the origin task's select (the word never reaches the task) → `stop_joins_origin_task` FAILS by timeout. Revert both; green.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Cargo.toml crates/connectome-runtime
@@ -414,17 +416,17 @@ pub async fn publish_task(rt, cfg, tracker, sinks, stop_rx, alive);  // immediat
 
 `last_in_cache`: lock the profile cache, scan `lookup(own_id)` for max `signed_at` (the own record lives in the cache — that is how `last_published` survives restarts, spec §9).
 
-- [ ] **Step 1: Failing tests** `tests/publisher.rs`: `refresh_period_is_ttl_over_2_1` (3600 → 1714; 60 → 28; exact integer math); **proptest** `refresh_guarantees_second_attempt` (for arbitrary ttl in 60..=86_400: `2 * refresh_period(ttl) < ttl` — the margin invariant from spec §9); `pin_publisher_signed_at_monotonic` (**pin 4**: seed own cache record `signed_at = 1_700_000_000`, call `publish_round` with `now = 1_699_999_900` (clock jumped back) → produced `signed_at == 1_700_000_001`); `address_change_triggers_republish` (`update()` returns true on a changed set, false on identical; publish_task performs an immediate round on change — drive one round via the tracker and observe a newer `signed_at`); `dsrv_sink_puts_record` (publisher against a local `serve_http1` origin from Task 3 → origin GET returns the record).
+- [x] **Step 1: Failing tests** `tests/publisher.rs`: `refresh_period_is_ttl_over_2_1` (3600 → 1714; 60 → 28; exact integer math); **proptest** `refresh_guarantees_second_attempt` (for arbitrary ttl in 60..=86_400: `2 * refresh_period(ttl) < ttl` — the margin invariant from spec §9); `pin_publisher_signed_at_monotonic` (**pin 4**: seed own cache record `signed_at = 1_700_000_000`, call `publish_round` with `now = 1_699_999_900` (clock jumped back) → produced `signed_at == 1_700_000_001`); `address_change_triggers_republish` (`update()` returns true on a changed set, false on identical; publish_task performs an immediate round on change — drive one round via the tracker and observe a newer `signed_at`); `dsrv_sink_puts_record` (publisher against a local `serve_http1` origin from Task 3 → origin GET returns the record).
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime --test publisher` — Expected: FAIL.
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime --test publisher` — Expected: FAIL.
 
-- [ ] **Step 3: Implement** publisher + address tracker; wire `publish_task` into `Runtime::build` (roles: `client()` `|` `relay()` when the daemon relay flag is on — carried as `RuntimeConfig.roles_override: Option<Roles>`? No: **ruling** — roles belong to the profile owner; add `pub roles: Roles` to `RuntimeConfig` defaulting `Roles::client()`; connectomed sets relay in Task 12).
+- [x] **Step 3: Implement** publisher + address tracker; wire `publish_task` into `Runtime::build` (roles: `client()` `|` `relay()` when the daemon relay flag is on — carried as `RuntimeConfig.roles_override: Option<Roles>`? No: **ruling** — roles belong to the profile owner; add `pub roles: Roles` to `RuntimeConfig` defaulting `Roles::client()`; connectomed sets relay in Task 12).
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-runtime && cargo clippy -p connectome-runtime --all-targets -- -D warnings` — Expected: PASS.
+- [x] **Step 4: Run — green.** `cargo test -p connectome-runtime && cargo clippy -p connectome-runtime --all-targets -- -D warnings` — Expected: PASS.
 
-- [ ] **Step 5: Mutation check (pin 4)**: replace `next_signed_at` body with `now` → `pin_publisher_signed_at_monotonic` FAILS. Revert; green.
+- [x] **Step 5: Mutation check (pin 4)**: replace `next_signed_at` body with `now` → `pin_publisher_signed_at_monotonic` FAILS. Revert; green.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add crates/connectome-runtime
@@ -459,16 +461,16 @@ pub async fn px_exchange(rt: &ProfileRuntime, peer: &SessionHandle, want: usize)
 
 connectome-node keeps `PX_REQ`, `DEFAULT_WANT`, and `answer_px_request` (the relay-role demux answers through them); the spawn/request loops leave for runtime ownership.
 
-- [ ] **Step 1: Failing tests.** `backends_mdns_px.rs`: `mdns_unavailable_degrades_quietly` (**Review Focus 3**: `mdns_task(None, …)` ends promptly, the alive counter decremented, and a concurrently polled `Handle::status` still answers — runtime unharmed); `mdns_alive_task_inserts_into_cache` (construct a real `MdnsDiscovery` when the environment allows; if `new()` errors, the test self-skips with a printed reason — multicast in CI is a documented maybe); `px_task_full_exchanges_over_session` (two loopback `ProfileRuntime`s with a dialed session, `px_task(secs=1, Full)` on both, B's signed announce in B's cache → within ~3 s A's cache holds B's record, `Source::Px`); `px_request_only_still_requests` (RequestOnly on A, Full on B — A still pulls).
+- [x] **Step 1: Failing tests.** `backends_mdns_px.rs`: `mdns_unavailable_degrades_quietly` (**Review Focus 3**: `mdns_task(None, …)` ends promptly, the alive counter decremented, and a concurrently polled `Handle::status` still answers — runtime unharmed); `mdns_alive_task_inserts_into_cache` (construct a real `MdnsDiscovery` when the environment allows; if `new()` errors, the test self-skips with a printed reason — multicast in CI is a documented maybe); `px_task_full_exchanges_over_session` (two loopback `ProfileRuntime`s with a dialed session, `px_task(secs=1, Full)` on both, B's signed announce in B's cache → within ~3 s A's cache holds B's record, `Source::Px`); `px_request_only_still_requests` (RequestOnly on A, Full on B — A still pulls).
   `e2e_px.rs` (Review-Focus-grade e2e): `two_embed_runtimes_find_each_others_door` — two `Runtime::build` (mDNS off, dht off, px Full), sessions brought up by `dial` after seeding one bootstrap address each (the spec's bootstrap law: one crumb), each `Handle::lookup(other)` returns the peer's announce with a dialable address.
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime --test backends_mdns_px --test e2e_px` — Expected: FAIL (no backends module).
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime --test backends_mdns_px --test e2e_px` — Expected: FAIL (no backends module).
 
-- [ ] **Step 3: Implement** both backends; spawn from `Runtime::build` per config (`mdns: true` → construct `MdnsDiscovery::new()` at build (sync), `None` → log "local discovery off" and skip; `px_secs > 0` → `px_task` with the configured mode).
+- [x] **Step 3: Implement** both backends; spawn from `Runtime::build` per config (`mdns: true` → construct `MdnsDiscovery::new()` at build (sync), `None` → log "local discovery off" and skip; `px_secs > 0` → `px_task` with the configured mode).
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-runtime -p connectome-node && cargo clippy -p connectome-runtime -p connectome-node --all-targets -- -D warnings` — Expected: PASS (node keeps its own tests green with the now-pub framing fns).
+- [x] **Step 4: Run — green.** `cargo test -p connectome-runtime -p connectome-node && cargo clippy -p connectome-runtime -p connectome-node --all-targets -- -D warnings` — Expected: PASS (node keeps its own tests green with the now-pub framing fns).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/connectome-runtime crates/connectome-node/src/px_wire.rs
@@ -496,15 +498,15 @@ pub fn encode_find_node(target: &HashCite) -> Vec<u8>;
 pub fn serve_find_node(request: &[u8], candidates: &[HashCite]) -> Vec<HashCite>;
 ```
 
-- [ ] **Step 1: Failing tests** in `tests/dht.rs`: `find_node_roundtrip_orders_by_xor` (candidates shuffled → served order == `route_toward(target, candidates)` prefix, length ≤ K); `find_node_malformed_is_empty`; `find_node_ids_only_no_records` (the reply carries ids — records ride FIND_VALUE).
+- [x] **Step 1: Failing tests** in `tests/dht.rs`: `find_node_roundtrip_orders_by_xor` (candidates shuffled → served order == `route_toward(target, candidates)` prefix, length ≤ K); `find_node_malformed_is_empty`; `find_node_ids_only_no_records` (the reply carries ids — records ride FIND_VALUE).
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-discovery --test dht` — Expected: FAIL (no `TAG_FIND_NODE`).
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-discovery --test dht` — Expected: FAIL (no `TAG_FIND_NODE`).
 
-- [ ] **Step 3: Implement** both fns (idempotent read-only verb — family law holds by construction).
+- [x] **Step 3: Implement** both fns (idempotent read-only verb — family law holds by construction).
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-discovery && cargo clippy -p connectome-discovery --all-targets -- -D warnings` — Expected: PASS (existing pins — including `forged_announce_rejected_at_store`, pin 8's origin — stay green untouched).
+- [x] **Step 4: Run — green.** `cargo test -p connectome-discovery && cargo clippy -p connectome-discovery --all-targets -- -D warnings` — Expected: PASS (existing pins — including `forged_announce_rejected_at_store`, pin 8's origin — stay green untouched).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/connectome-discovery/src/dht.rs crates/connectome-discovery/tests/dht.rs
@@ -549,18 +551,18 @@ pub async fn dht_join(rt: &ProfileRuntime, table: &mut RoutingTable);
 
 Leaf mode (spec §6): no bootstrap contacts at join → the task runs responders only (incoming STORE/FIND served); the next PX/mDNS/dsrv record that names a peer cures the coma at the next join tick (the join retries on the refresh interval).
 
-- [ ] **Step 1: Failing tests.** `dht_table.rs`: `note_and_nearest_order` (proptest: `nearest(target, k)` is sorted by `xor_distance` and never contains `me`); `bucket_lru_cap_k` (K+1 notes in one bucket → oldest evicted); `dht_exchange_roundtrip` (two loopback sessions, STORE over `dht_exchange` → peer cache holds it — **pin 8 at the overlay level**: a forged STORE over the exchange is rejected and nothing inserts).
+- [x] **Step 1: Failing tests.** `dht_table.rs`: `note_and_nearest_order` (proptest: `nearest(target, k)` is sorted by `xor_distance` and never contains `me`); `bucket_lru_cap_k` (K+1 notes in one bucket → oldest evicted); `dht_exchange_roundtrip` (two loopback sessions, STORE over `dht_exchange` → peer cache holds it — **pin 8 at the overlay level**: a forged STORE over the exchange is rejected and nothing inserts).
   `e2e_dht.rs`: `chain_a_b_c_store_at_a_find_at_c` — three runtimes A↔B↔C (sessions dialed pairwise: the one crumb each), DHT on; A publishes (STORE fans to k nearest = B, C via the publisher sink); C runs `iterative_lookup(A_id)` → A's announce arrives (it may route B→A or hit B's STOREd copy — either proves the hop).
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime --test dht_table --test e2e_dht` — Expected: FAIL.
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime --test dht_table --test e2e_dht` — Expected: FAIL.
 
-- [ ] **Step 3: Implement** table + transport + join/lookup; wire `PublishSinks.dht` (publisher STOREs self-announce to `table.nearest(own, K)` each refresh round) and spawn `dht_task` from build.
+- [x] **Step 3: Implement** table + transport + join/lookup; wire `PublishSinks.dht` (publisher STOREs self-announce to `table.nearest(own, K)` each refresh round) and spawn `dht_task` from build.
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-runtime -p connectome-discovery && cargo clippy -p connectome-runtime --all-targets -- -D warnings` — Expected: PASS.
+- [x] **Step 4: Run — green.** `cargo test -p connectome-runtime -p connectome-discovery && cargo clippy -p connectome-runtime --all-targets -- -D warnings` — Expected: PASS.
 
-- [ ] **Step 5: Mutation check (pin 8, overlay level)**: in `dht_exchange`'s responder path, skip the `serve_store` verification call (insert bytes blindly) → the forged-STORE test FAILS. Revert; green. (The original `serve_store` pin in `connectome-discovery/tests/dht.rs` remains untouched — spec §11 item 8 is "carries over unchanged".)
+- [x] **Step 5: Mutation check (pin 8, overlay level)**: in `dht_exchange`'s responder path, skip the `serve_store` verification call (insert bytes blindly) → the forged-STORE test FAILS. Revert; green. (The original `serve_store` pin in `connectome-discovery/tests/dht.rs` remains untouched — spec §11 item 8 is "carries over unchanged".)
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add crates/connectome-runtime
@@ -594,18 +596,18 @@ pub async fn nat_task(rt, ov, tracker: AddressTracker, stop_rx, alive);
 
 The external address may **only** come from a gateway protocol reply's fields (PCP `assigned_external_ip`, NAT-PMP `PublicAddress.external_addr`, UPnP `GetExternalIPAddress` response) — never guessed, never the local interface (pin 5's guard). UPnP device-description fetch (controlURL/service type extraction) is a small hand-rolled GET + tag scan reusing `soap::read_http_response` — the upnp crate has no XML dependency and gains none.
 
-- [ ] **Step 1: Failing tests** `tests/nat_driver.rs` (the codec crates' stub pattern): a NAT-PMP stub gateway on a bound UDP port (answers `PublicAddress { external_addr: 203.0.113.7 }` then `Map { mapped_external_port: 5555, lifetime_secs: 1200 }` — TEST-NET-3 addresses, never routable); `nat_pmp_path_maps_quic_port` (`map_port` returns `external == 203.0.113.7:5555`, `via == Some("natpmp")`); **pin 6** `foreign_gateway_replies_ignored` (a second stub on a different loopback IP answers first with a lying address; the driver still reports the real gateway's reply — the from-IP check end-to-end); **pin 5** `external_address_comes_from_gateway_reply` (mutation target: if the driver ever reports an address not derived from reply fields, this test — asserting the outcome against the stub's exact assigned values and that a stub which maps but assigns no address yields `external == None` — fails); `pcp_path_maps_when_natpmp_dead` (PCP stub, NAT-PMP port closed → PCP answer wins); `no_gateway_is_quiet` (no stubs → `NatOutcome { external: None, … }`, no error).
+- [x] **Step 1: Failing tests** `tests/nat_driver.rs` (the codec crates' stub pattern): a NAT-PMP stub gateway on a bound UDP port (answers `PublicAddress { external_addr: 203.0.113.7 }` then `Map { mapped_external_port: 5555, lifetime_secs: 1200 }` — TEST-NET-3 addresses, never routable); `nat_pmp_path_maps_quic_port` (`map_port` returns `external == 203.0.113.7:5555`, `via == Some("natpmp")`); **pin 6** `foreign_gateway_replies_ignored` (a second stub on a different loopback IP answers first with a lying address; the driver still reports the real gateway's reply — the from-IP check end-to-end); **pin 5** `external_address_comes_from_gateway_reply` (mutation target: if the driver ever reports an address not derived from reply fields, this test — asserting the outcome against the stub's exact assigned values and that a stub which maps but assigns no address yields `external == None` — fails); `pcp_path_maps_when_natpmp_dead` (PCP stub, NAT-PMP port closed → PCP answer wins); `no_gateway_is_quiet` (no stubs → `NatOutcome { external: None, … }`, no error).
   PCP and UPnP arms ride their codec crates' own stubs/tests; the driver-level UPnP e2e stub (SSDP responder + description XML + SOAP responder) is a named non-goal for this plan — the arm is compiled and its parse fns are codec-tested; the integration stub is follow-up polish.
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime --test nat_driver` — Expected: FAIL.
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime --test nat_driver` — Expected: FAIL.
 
-- [ ] **Step 3: Implement** `nat.rs`; wire `nat_task` into build when `nat == Auto` (Off → never spawned), writing the tracker so the publisher republishes with the external door.
+- [x] **Step 3: Implement** `nat.rs`; wire `nat_task` into build when `nat == Auto` (Off → never spawned), writing the tracker so the publisher republishes with the external door.
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-runtime && cargo clippy -p connectome-runtime --all-targets -- -D warnings` — Expected: PASS.
+- [x] **Step 4: Run — green.** `cargo test -p connectome-runtime && cargo clippy -p connectome-runtime --all-targets -- -D warnings` — Expected: PASS.
 
-- [ ] **Step 5: Mutation checks**: (pin 5) replace the NAT-PMP external-addr derivation with the local bind address → `external_address_comes_from_gateway_reply` FAILS. (pin 6) drop the from-IP equality check in the driver's stub client usage → `foreign_gateway_replies_ignored` FAILS. Revert both; green.
+- [x] **Step 5: Mutation checks**: (pin 5) replace the NAT-PMP external-addr derivation with the local bind address → `external_address_comes_from_gateway_reply` FAILS. (pin 6) drop the from-IP equality check in the driver's stub client usage → `foreign_gateway_replies_ignored` FAILS. Revert both; green.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add crates/connectome-runtime
@@ -650,15 +652,15 @@ pub fn default_base() -> std::path::PathBuf;   // CONNECTOME_DIR override, else 
 
 `DaemonState` gains `discovery: Option<Handle>` (set for the default profile's runtime before the IPC loop starts); the three methods read/write through it, synchronously in `dispatch_sync` (embed handle — no block_on needed). `Handle::Attach`/`Auto` now attempt `Client::connect(&default_base())`; Auto falls back to embed on any attach error (spec §3: mode chosen at build, never switches mid-life).
 
-- [ ] **Step 1: Failing tests.** `tests/ipc.rs` (daemon side): `ipc_discovery_publish_ok_then_lookup_roundtrip` (publish signed bytes → ok; lookup by the 66-byte triple → the same bytes back); `ipc_publish_malformed_is_error_value` (**Review Focus 4**: truncated bytes / non-bytes arg → `{err: …}`, cache size unchanged); `ipc_publish_forged_is_error_value` (valid decode, bad signature → err, untouched); `ipc_discovery_status_shape` (`{sources, entries}` with plausible numbers). `tests/attach.rs` (runtime side): `attach_client_roundtrip_against_live_daemon_handler` (a test server thread running the real `ipc::handle` over the moved transport — publish/lookup/status mirror the embed results); `attach_unknown_method_is_error_value` (**Review Focus 2**: client asks a method the daemon doesn't know → `Err`, no panic); `auto_attaches_when_daemon_present` (Auto + live handler → `status().mode == "attach"`).
+- [x] **Step 1: Failing tests.** `tests/ipc.rs` (daemon side): `ipc_discovery_publish_ok_then_lookup_roundtrip` (publish signed bytes → ok; lookup by the 66-byte triple → the same bytes back); `ipc_publish_malformed_is_error_value` (**Review Focus 4**: truncated bytes / non-bytes arg → `{err: …}`, cache size unchanged); `ipc_publish_forged_is_error_value` (valid decode, bad signature → err, untouched); `ipc_discovery_status_shape` (`{sources, entries}` with plausible numbers). `tests/attach.rs` (runtime side): `attach_client_roundtrip_against_live_daemon_handler` (a test server thread running the real `ipc::handle` over the moved transport — publish/lookup/status mirror the embed results); `attach_unknown_method_is_error_value` (**Review Focus 2**: client asks a method the daemon doesn't know → `Err`, no panic); `auto_attaches_when_daemon_present` (Auto + live handler → `status().mode == "attach"`).
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime -p connectomed --test ipc --test attach` — Expected: FAIL.
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectome-runtime -p connectomed --test ipc --test attach` — Expected: FAIL.
 
-- [ ] **Step 3: Implement** the transport move (verbatim file move + shim), the attach client, the three daemon methods, Auto/Attach resolution.
+- [x] **Step 3: Implement** the transport move (verbatim file move + shim), the attach client, the three daemon methods, Auto/Attach resolution.
 
-- [ ] **Step 4: Run — green.** `cargo test -p connectome-runtime -p connectomed && cargo clippy -p connectome-runtime -p connectomed --all-targets -- -D warnings` — Expected: PASS (connectomectl untouched via the shim).
+- [x] **Step 4: Run — green.** `cargo test -p connectome-runtime -p connectomed && cargo clippy -p connectome-runtime -p connectomed --all-targets -- -D warnings` — Expected: PASS (connectomectl untouched via the shim).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/connectome-runtime crates/connectomed
@@ -696,15 +698,15 @@ impl DiscoveryToml { pub fn into_runtime_cfg(&self, first_profile: bool) -> Resu
 
 `main.rs` rewrite of the discovery wiring: per profile → `Runtime::build(cfg_for(profile), Arc::clone(rt))` — the **first** profile carries `mdns`/`origin` (host singletons, spec §2) and lands its `Handle` in `DaemonState.discovery`; later profiles get `mdns: false, origin: None`. Deleted: the signed-local-announce block (publisher owns it), the mDNS block, both PX spawn arms (`px_responder = !cfg.relay`). Roles: `RuntimeConfig.roles = client() | relay()` when `cfg.relay`. Shutdown handler: `runtime.stop()` per profile (persists caches, ends tasks) instead of the raw persist-once block; the origin task ends via the runtime's stop word. Origin bind failure → `BuildError::Bind` printed as the named refusal and daemon exits nonzero (spec §10).
 
-- [ ] **Step 1: Failing tests.** `tests/config.rs`: `discovery_defaults` (empty TOML → mdns true, px 5, dht true, nat auto, no origin, no urls); `discovery_full_roundtrip` (every field set → parsed into the right `RuntimeConfig`); `discovery_malformed_refused_by_name` (nat "turbo" / transport "h2" / bad bind / bad dsrv URL → each a distinct Err naming the field). `tests/daemon_wire.rs`: `daemon_builds_runtime_and_serves_discovery_ipc` (daemon `main` logic is in `main.rs` — extract the runtime-build step into `pub fn build_discovery(dir, cfg, runtimes) -> Result<Vec<(Runtime, Handle)>, String>` in a lib module so the test can call it; assert: runtimes built, first Handle answers `status()`, `discovery.publish/lookup` work through the daemon `ipc::handle` against the built state); `origin_bind_conflict_is_named_refusal` (two builds with the same origin bind → second errs naming bind).
+- [x] **Step 1: Failing tests.** `tests/config.rs`: `discovery_defaults` (empty TOML → mdns true, px 5, dht true, nat auto, no origin, no urls); `discovery_full_roundtrip` (every field set → parsed into the right `RuntimeConfig`); `discovery_malformed_refused_by_name` (nat "turbo" / transport "h2" / bad bind / bad dsrv URL → each a distinct Err naming the field). `tests/daemon_wire.rs`: `daemon_builds_runtime_and_serves_discovery_ipc` (daemon `main` logic is in `main.rs` — extract the runtime-build step into `pub fn build_discovery(dir, cfg, runtimes) -> Result<Vec<(Runtime, Handle)>, String>` in a lib module so the test can call it; assert: runtimes built, first Handle answers `status()`, `discovery.publish/lookup` work through the daemon `ipc::handle` against the built state); `origin_bind_conflict_is_named_refusal` (two builds with the same origin bind → second errs naming bind).
 
-- [ ] **Step 2: Run — watch it fail.** `cargo test -p connectomed --test config --test daemon_wire` — Expected: FAIL.
+- [x] **Step 2: Run — watch it fail.** `cargo test -p connectomed --test config --test daemon_wire` — Expected: FAIL.
 
-- [ ] **Step 3: Implement** config + main rewrite + the `build_discovery` extraction.
+- [x] **Step 3: Implement** config + main rewrite + the `build_discovery` extraction.
 
-- [ ] **Step 4: Run — green.** `cargo test --workspace && cargo clippy --all-targets -- -D warnings` — Expected: PASS across the workspace (first full-workspace gate of the plan).
+- [x] **Step 4: Run — green.** `cargo test --workspace && cargo clippy --all-targets -- -D warnings` — Expected: PASS across the workspace (first full-workspace gate of the plan).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/connectomed
@@ -718,7 +720,7 @@ git commit -m "connectomed: thin shell over runtime (discovery config, origin ro
 **Files:**
 - Modify: `README.md`, `docs/superpowers/STATUS.md`, this plan (checkboxes)
 
-- [ ] **Step 1: Full gates**
+- [x] **Step 1: Full gates**
 
 ```bash
 cargo test --workspace
@@ -729,11 +731,11 @@ cargo build -p connectome-frame --no-default-features
 
 Expected: all pass; fix anything this plan shook loose before docs.
 
-- [ ] **Step 2: README** — new "Discovery runtime" section: embed example (`Runtime::build` + `Handle`), attach/auto modes, the `[discovery]` config sample (mdns/px_secs/dht/nat/origin/dsrv_urls), dsrv origin + client one-paragraph contract summary pointing at the spec, the Cloudflare-front deployment note (h3 at the edge, thin origin).
+- [x] **Step 2: README** — new "Discovery runtime" section: embed example (`Runtime::build` + `Handle`), attach/auto modes, the `[discovery]` config sample (mdns/px_secs/dht/nat/origin/dsrv_urls), dsrv origin + client one-paragraph contract summary pointing at the spec, the Cloudflare-front deployment note (h3 at the edge, thin origin).
 
-- [ ] **Step 3: STATUS.md** — move this plan into **Done** (date, commits); trim Known gaps 1 (DHT iterative routing) and 2 (dsrv server mode) as landed; note the remaining follow-ups the spec §13 names (meshveil consumption, ESP32-C6 spike, GOST profile, AF_UNIX Windows, topic keyspace).
+- [x] **Step 3: STATUS.md** — move this plan into **Done** (date, commits); trim Known gaps 1 (DHT iterative routing) and 2 (dsrv server mode) as landed; note the remaining follow-ups the spec §13 names (meshveil consumption, ESP32-C6 spike, GOST profile, AF_UNIX Windows, topic keyspace).
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add README.md docs/superpowers/STATUS.md docs/superpowers/plans/2026-11-08-discovery-runtime.md

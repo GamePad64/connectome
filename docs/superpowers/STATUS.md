@@ -19,8 +19,9 @@ source of truth for what is still open.**
 | mDNS → cache | 2026-10-23 | `07fc373` Option A |
 | GOST profile | feature | behind `gost`; post-v1 enablement per spec §11.1 |
 | **7 dial + wiring** | 2026-10-24 | `d093921` dial; `0049bd1` dial_via; `4832439` relay role; `b147b5f` PX; `bc52b27` IPC dial/announce |
+| **8 discovery runtime** | 2026-11-09 | `1915866` dsrv pure core; `be4a3bc` h3 origin; `620745c` HTTP/1.1 origin; `1f4327b` DsrvClient; `b629c61` runtime skeleton; `f586189` publisher; `ab33485` mDNS+PX backends; `9a82871` FIND_NODE; `f4a6dd4` DHT overlay; `592c8fa` NAT driver; `6776c30` IPC + attach client; `97e5cde` connectomed thin shell. New crates `connectome-runtime` (embed/attach/auto, mDNS+PX+DHT+NAT+publish backends, one stop word, cache persistence) + `connectome-dsrv` (verify-before-store contract core, h3 + HTTP/1.1 origins, hclient client); connectomed thin shell (`[discovery]` config, origin role, ad-hoc announce/mDNS/PX blocks deleted) |
 
-**Workspace gates (verified 2026-10-24):** `cargo test --workspace` **132 passed**;
+**Workspace gates (verified 2026-11-09):** `cargo test --workspace` **257 passed**;
 leaf `no_std` builds; clippy `-D warnings` green.
 
 ## Open — next
@@ -37,17 +38,29 @@ No open *plan* file. Follow-ups live under **Known gaps** below.
 
 Ordered by how much they block real multi-machine use:
 
-1. **DHT iterative routing** over session streams (codecs exist; no k-bucket maintenance in daemon)
-2. **dsrv server mode** as a long-running daemon role
-3. **Shared endpoint + cert resolver** (spec §6.1; v1 trade = one endpoint per profile)
-4. **Multi-profile gossip publish** (daemon signs with first profile only)
-5. **Successor records** (spec §3.5)
-6. **WebTransport / browser path** (spec §2, feature-gated post-v1)
-7. **Cross-compile CI** with aws-lc toolchains (`platforms.md`)
-8. **Windows named-pipe accept** packaging
-9. **Relay throughput benchmark** (spec §10)
-10. **Dial latency on filtered paths**: direct connect waits the full QUIC handshake timeout (~30 s) per unreachable address before the relayed arm (quinn default `max_idle_timeout`); ICMP-unreachable does not fail fast. Product dial UX wants a per-attempt deadline. (Surfaced by the relayed-arm tests; loopback-refused addresses fail fast, blackholes do not.)
-11. Spec §12 list remains out of scope: multi-hop, ACP, WebRTC, TURN, Reticulum, MCU bring-up, blob RPC, reputation
+1. **Shared endpoint + cert resolver** (spec §6.1; v1 trade = one endpoint per profile)
+2. **Multi-profile gossip publish** (daemon signs with first profile only)
+3. **Successor records** (spec §3.5)
+4. **WebTransport / browser path** (spec §2, feature-gated post-v1)
+5. **Cross-compile CI** with aws-lc toolchains (`platforms.md`)
+6. **Windows named-pipe accept** packaging
+7. **Relay throughput benchmark** (spec §10)
+8. **Dial latency on filtered paths**: direct connect waits the full QUIC handshake timeout (~30 s) per unreachable address before the relayed arm (quinn default `max_idle_timeout`); ICMP-unreachable does not fail fast. Product dial UX wants a per-attempt deadline. (Surfaced by the relayed-arm tests; loopback-refused addresses fail fast, blackholes do not.)
+9. Spec §12 list remains out of scope: multi-hop, ACP, WebRTC, TURN, Reticulum, MCU bring-up, blob RPC, reputation
+
+Landed 2026-11-09 with the discovery runtime (plan 8): DHT iterative
+routing (k-buckets over session streams, leaf mode) and dsrv server
+mode (embedded origin, `h3`/`http1` transports) — former gaps 1–2.
+
+Follow-ups the discovery spec §13 names (own specs/plans, not scoped
+here): meshveil consumption (discovery distributes doors; `peers.conf`
+and `--at` retire to bootstrap-only), gossip-announce push
+distribution, STUN server-reflexive addresses, `connectome-door:`
+unified invite format, AF_UNIX on Windows once std stabilizes (the
+moved transport seam makes it mechanical), topic keyspace via DHT,
+ESP32-C6 memory spike, GOST crypto-ID profile, UPnP driver-level e2e
+stub. hclient test-suite gaps the dsrv client surfaced are reported
+upstream, not patched here.
 
 ## Crate map vs reality
 
