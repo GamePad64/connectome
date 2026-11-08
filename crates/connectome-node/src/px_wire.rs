@@ -161,7 +161,12 @@ pub async fn px_exchange(
     Ok(inserted)
 }
 
-async fn write_frame(tx: &mut SendStream, data: &[u8]) -> Result<(), SessionError> {
+/// Session-stream framing shared by every in-band protocol (PX now,
+/// FIND_NODE in Task 8): u32-BE length prefix, 256 KiB cap (a frame
+/// that big is never a legitimate record batch — refusing bounds
+/// memory before trust). Public for the runtime crate, which owns the
+/// backend tasks from Task 7 on.
+pub async fn write_frame(tx: &mut SendStream, data: &[u8]) -> Result<(), SessionError> {
     AsyncWriteExt::write_all(tx, &(data.len() as u32).to_be_bytes())
         .await
         .map_err(SessionError::Io)?;
@@ -170,7 +175,8 @@ async fn write_frame(tx: &mut SendStream, data: &[u8]) -> Result<(), SessionErro
         .map_err(SessionError::Io)
 }
 
-async fn read_frame(rx: &mut RecvStream) -> Result<Vec<u8>, SessionError> {
+/// Read one framed body (see `write_frame`).
+pub async fn read_frame(rx: &mut RecvStream) -> Result<Vec<u8>, SessionError> {
     let mut len = [0u8; 4];
     AsyncReadExt::read_exact(rx, &mut len)
         .await

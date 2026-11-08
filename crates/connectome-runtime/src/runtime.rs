@@ -287,6 +287,43 @@ impl Runtime {
             Arc::clone(&live),
         ));
 
+        // mDNS backend (Task 7): construct the daemon at build (sync
+        // failure = quiet degradation decided here), hand it to the
+        // task; the task announces the QUIC port.
+        if cfg.mdns {
+            let mdns = connectome_discovery::mdns::MdnsDiscovery::new()
+                .map_err(|e| {
+                    eprintln!("connectome-runtime: mdns unavailable ({e:?}) — local discovery off");
+                    e
+                })
+                .ok();
+            let port = rt.local_addr().map(|a| a.port()).unwrap_or(0);
+            tokio::spawn(crate::backends::mdns::mdns_task(
+                Arc::clone(&rt),
+                port,
+                mdns,
+                stop_rx.clone(),
+                Arc::clone(&live),
+            ));
+        }
+
+        // PX backend (Task 7): full unless the daemon said the relay
+        // role owns accept_bi (px_responder: false → RequestOnly).
+        if cfg.px_secs > 0 {
+            let mode = if cfg.px_responder {
+                crate::backends::px::PxMode::Full
+            } else {
+                crate::backends::px::PxMode::RequestOnly
+            };
+            tokio::spawn(crate::backends::px::px_task(
+                Arc::clone(&rt),
+                cfg.px_secs,
+                mode,
+                stop_rx.clone(),
+                Arc::clone(&live),
+            ));
+        }
+
         let handle = Handle {
             core: Arc::clone(&core),
         };

@@ -9,6 +9,9 @@ rust-version.workspace = true
 connectome-crypto = { path = "../connectome-crypto" }
 connectome-discovery = { path = "../connectome-discovery" }
 connectome-node = { path = "../connectome-node" }
+connectome-session = { path = "../connectome-session" }
+# PX accept loops handle quinn stream types (SendStream/RecvStream).
+quinn.workspace = true
 # Origin + client arms ride dsrv; h3 transport behind this crate's own
 # feature.
 connectome-dsrv = { path = "../connectome-dsrv", default-features = false, features = ["http1", "client"] }
