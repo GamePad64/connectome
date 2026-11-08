@@ -1,0 +1,107 @@
+//! Runtime configuration (plan Task 5). Defaults choose the quiet,
+//! discoverable node: mDNS on, PX refresh every 5s, DHT on, NAT auto.
+//! `dsrv_client` is the one field carrying a composed client — callers
+//! who need verified TLS (platform verifier) bring their own; Task 6
+//! wires the default composition behind this Option.
+
+use connectome_discovery::policy::SubnetPolicy;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Where the runtime runs its discovery plane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Run the backends in this process.
+    Embed,
+    /// Ride a running daemon's discovery IPC (client lands Task 11).
+    Attach,
+    /// Attach when a daemon answers, embed otherwise.
+    #[default]
+    Auto,
+}
+
+/// NAT traversal effort.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NatMode {
+    /// Punch when the dial path asks for it (Task 10).
+    #[default]
+    Auto,
+    /// Never punch; relay-only fallback.
+    Off,
+}
+
+/// Which transport the embedded dsrv origin speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DsrvTransport {
+    /// HTTP/3 over QUIC with a self-signed cert (loopback / direct).
+    H3,
+    /// Plain HTTP/1.1, one exchange per connection (behind a CDN/TLS
+    /// front, or tests).
+    Http1,
+}
+
+/// Embedded dsrv origin: where it binds and what it speaks.
+#[derive(Clone, Debug)]
+pub struct DsrvOriginCfg {
+    pub bind: std::net::SocketAddr,
+    pub transport: DsrvTransport,
+}
+
+/// Runtime configuration. `Default` is the quiet, discoverable embed
+/// node with no origin, no dsrv URLs, and no cache file.
+#[derive(Clone)]
+pub struct RuntimeConfig {
+    pub mode: Mode,
+    /// Link-local mDNS announcements and answers.
+    pub mdns: bool,
+    /// PX (peer exchange) refresh period, seconds.
+    pub px_secs: u64,
+    /// Answer PX requests. The daemon sets this false when the relay
+    /// role owns `accept_bi` (one block, one owner).
+    pub px_responder: bool,
+    /// DHT overlay participation. Leaf mode without a bootstrap is
+    /// harmless — it cures via PX/mDNS.
+    pub dht: bool,
+    pub nat: NatMode,
+    /// Run an embedded dsrv origin (spec §7).
+    pub origin: Option<DsrvOriginCfg>,
+    /// Static dsrv origins to publish/lookup against (CDN fronts).
+    pub dsrv_urls: Vec<String>,
+    /// A composed hclient. `None` → the runtime builds its default
+    /// client (Task 6: platform-verifier TLS, system DNS); direct
+    /// self-signed deployments hand in their own client here.
+    pub dsrv_client: Option<Arc<hclient::Client>>,
+    /// Discovery/gossip admission scope. `None` → OpenPolicy.
+    pub policy: Option<Arc<dyn SubnetPolicy>>,
+    /// Persist the discovery cache here on stop; load on build.
+    pub cache_path: Option<PathBuf>,
+    /// Own-record TTL for the publisher (Task 6).
+    pub ttl_secs: u32,
+}
+
+impl RuntimeConfig {
+    /// The brief's defaults spelled out (struct-literal `Default`
+    /// cannot express non-zero numbers).
+    pub fn with_defaults() -> Self {
+        RuntimeConfig {
+            mode: Mode::default(),
+            mdns: true,
+            px_secs: 5,
+            px_responder: true,
+            dht: true,
+            nat: NatMode::default(),
+            origin: None,
+            dsrv_urls: Vec::new(),
+            dsrv_client: None,
+            policy: None,
+            cache_path: None,
+            ttl_secs: 3600,
+        }
+    }
+}
+
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        RuntimeConfig::with_defaults()
+    }
+}

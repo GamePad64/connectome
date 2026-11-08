@@ -1,0 +1,238 @@
+//! Task 5: Runtime/Handle skeleton — build/stop roundtrip, stop word
+//! (pin 7, both halves), persistence, embed/attach/auto modes.
+//!
+//! All tests run on a multi-thread runtime: `Runtime::build` resolves
+//! the origin bind via `block_in_place`, which requires it.
+
+use connectome_discovery::announce::{self, Announce};
+use connectome_discovery::cache::DiscoveryCache;
+use connectome_discovery::roles::Roles;
+use connectome_node::endpoint::ProfileRuntime;
+use connectome_node::profile::Profile;
+use connectome_runtime::config::{DsrvOriginCfg, DsrvTransport, Mode, RuntimeConfig};
+use connectome_runtime::runtime::{BuildError, Runtime};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+fn tmpdir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("rt-t5-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// The node's own record: signed by the profile key, pubkey consistent
+/// with its crypto-ID — exactly what `Handle::publish` must accept.
+fn own_record(rt: &ProfileRuntime) -> Announce {
+    let id = rt.crypto_id();
+    let mut a = Announce {
+        crypto_id: id.clone(),
+        cert_hash: id.clone(),
+        addresses: vec![rt.local_addr().unwrap()],
+        relays: vec![],
+        roles: Roles::client(),
+        signed_at: connectome_node::runtime::now_secs(),
+        ttl_secs: 3600,
+        sig: announce::empty_sig(),
+        pubkey: rt.profile.secret.public(),
+    };
+    a.sign(&rt.profile.secret);
+    a
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn embed_build_and_stop_roundtrip() {
+    let rt =
+        Arc::new(ProfileRuntime::bind(Profile::create("t5a", &tmpdir("a")).unwrap(), 0).unwrap());
+    let cache_path = tmpdir("cache-a").join("cache.cbor");
+
+    let (runtime, handle) = Runtime::build(
+        RuntimeConfig {
+            mode: Mode::Embed,
+            cache_path: Some(cache_path.clone()),
+            ..RuntimeConfig::default()
+        },
+        Arc::clone(&rt),
+    )
+    .expect("build");
+
+    let a = own_record(&rt);
+    handle.publish(&a).await.expect("publish");
+    let hits = handle
+        .lookup(&rt.crypto_id(), connectome_node::runtime::now_secs())
+        .await
+        .expect("lookup");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].0.encode(), a.encode());
+
+    runtime.stop().await;
+
+    // The cache persisted to disk and reloads through node's loader.
+    assert!(cache_path.exists(), "cache file written on stop");
+    let reloaded = connectome_node::runtime::load_cache(DiscoveryCache::default(), &cache_path)
+        .expect("reload");
+    assert_eq!(reloaded.size(), 1, "record survived the roundtrip");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_stop_word_blocks_publishes() {
+    // Pin 7 (Handle half): after stop(), publish is refused by name
+    // and the refused record never lands in the cache.
+    let rt =
+        Arc::new(ProfileRuntime::bind(Profile::create("t5b", &tmpdir("b")).unwrap(), 0).unwrap());
+    let (runtime, handle) = Runtime::build(
+        RuntimeConfig {
+            mode: Mode::Embed,
+            ..RuntimeConfig::default()
+        },
+        Arc::clone(&rt),
+    )
+    .expect("build");
+
+    let a = own_record(&rt);
+    runtime.stop().await;
+
+    assert_eq!(
+        handle.publish(&a).await.expect_err("stopped"),
+        "stopped",
+        "publish after stop must be refused by name"
+    );
+    let hits = handle
+        .lookup(&rt.crypto_id(), connectome_node::runtime::now_secs())
+        .await
+        .expect("lookup still answers from cache");
+    assert!(hits.is_empty(), "the refused record never landed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_joins_origin_task() {
+    // Pin 7 (task half): the origin answers before the stop word and
+    // refuses after; `stop()` completes inside the timeout — the word
+    // demonstrably reached the task.
+    let rt =
+        Arc::new(ProfileRuntime::bind(Profile::create("t5c", &tmpdir("c")).unwrap(), 0).unwrap());
+    let (runtime, handle) = Runtime::build(
+        RuntimeConfig {
+            mode: Mode::Embed,
+            origin: Some(DsrvOriginCfg {
+                bind: "127.0.0.1:0".parse().unwrap(),
+                transport: DsrvTransport::Http1,
+            }),
+            ..RuntimeConfig::default()
+        },
+        Arc::clone(&rt),
+    )
+    .expect("build");
+
+    // The task counter sees the origin task; the cache starts empty.
+    let status = handle.status().await.expect("status");
+    assert_eq!(status.mode, "embed");
+    assert_eq!(status.sources, 1, "origin task alive");
+    assert_eq!(status.entries, 0);
+
+    let addr = runtime.origin_addr().expect("origin bound");
+    let answered = raw_get(addr, "/.well-known/dsrv").await;
+    assert!(
+        answered
+            .as_deref()
+            .is_some_and(|t| t.starts_with("HTTP/1.1 200")),
+        "origin answers well-known before stop, got {answered:?}"
+    );
+
+    tokio::time::timeout(Duration::from_secs(5), runtime.stop())
+        .await
+        .expect("stop joins origin task inside 5s");
+
+    // After stop the port must refuse: connect either fails outright
+    // (listener dropped) or the test fails — a live origin here means
+    // the word never reached the task.
+    match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(addr)).await {
+        Err(_) => panic!("port neither accepts nor refuses — task may still hold it"),
+        Ok(Ok(_)) => panic!("origin still serving after stop"),
+        Ok(Err(_)) => {} // connection refused — the listener is gone
+    }
+}
+
+/// One plain HTTP/1.1 exchange against the origin, response as text.
+async fn raw_get(addr: SocketAddr, path: &str) -> Option<String> {
+    let mut s = tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(addr))
+        .await
+        .ok()?
+        .ok()?;
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n").as_bytes())
+        .await
+        .ok()?;
+    let mut buf = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), s.read_to_end(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lookup_filters_expired() {
+    let rt =
+        Arc::new(ProfileRuntime::bind(Profile::create("t5d", &tmpdir("d")).unwrap(), 0).unwrap());
+    let (runtime, handle) = Runtime::build(
+        RuntimeConfig {
+            mode: Mode::Embed,
+            ..RuntimeConfig::default()
+        },
+        Arc::clone(&rt),
+    )
+    .expect("build");
+
+    let a = own_record(&rt);
+    handle.publish(&a).await.expect("publish");
+
+    // Record ttl is 3600; one second past it the record is dead and
+    // never surfaces.
+    let far = connectome_node::runtime::now_secs() + 3601;
+    let hits = handle.lookup(&rt.crypto_id(), far).await.expect("lookup");
+    assert!(hits.is_empty(), "expired records never surface");
+
+    runtime.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attach_mode_refuses_when_no_daemon() {
+    let rt =
+        Arc::new(ProfileRuntime::bind(Profile::create("t5e", &tmpdir("e")).unwrap(), 0).unwrap());
+    let res = Runtime::build(
+        RuntimeConfig {
+            mode: Mode::Attach,
+            ..RuntimeConfig::default()
+        },
+        Arc::clone(&rt),
+    );
+    match res {
+        Err(BuildError::Attach(msg)) => {
+            assert!(!msg.is_empty(), "the refusal names itself");
+        }
+        Err(e) => panic!("attach with no daemon must refuse as Attach, refused as {e} instead"),
+        Ok(_) => panic!("attach with no daemon must not build"),
+    };
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_falls_back_to_embed() {
+    // No daemon anywhere to attach to: Auto resolves to embed.
+    let rt =
+        Arc::new(ProfileRuntime::bind(Profile::create("t5f", &tmpdir("f")).unwrap(), 0).unwrap());
+    let (runtime, handle) = Runtime::build(
+        RuntimeConfig {
+            mode: Mode::Auto,
+            ..RuntimeConfig::default()
+        },
+        Arc::clone(&rt),
+    )
+    .expect("auto falls back");
+    let status = handle.status().await.expect("status");
+    assert_eq!(status.mode, "embed");
+    runtime.stop().await;
+}
