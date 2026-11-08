@@ -9,15 +9,32 @@ use crate::config::{DsrvTransport, Mode, RuntimeConfig};
 use connectome_crypto::hashcite::HashCite;
 use connectome_discovery::Source;
 use connectome_discovery::announce::Announce;
-use connectome_discovery::cache::DiscoveryCache;
 use connectome_node::endpoint::ProfileRuntime;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 /// Store slots for the embedded origin (the discovery cache's own
 /// default capacity — the origin mirrors the node's cache scale).
 const ORIGIN_CAPACITY: usize = 4096;
+
+/// The production dsrv client (spec §8): tokio runtime, the OS
+/// certificate store via the platform verifier, the system resolver.
+/// Direct-to-origin self-signed deployments do NOT use this — they
+/// hand their own composed client via `RuntimeConfig::dsrv_client`.
+fn build_default_client() -> Result<Arc<hclient::Client>, BuildError> {
+    let tls = hclient_tls_rustls::Rustls::with_platform_verifier()
+        .map_err(|e| BuildError::Malformed(format!("tls compose: {e}")))?;
+    let transport = hclient_native::Native::new(
+        hclient_rt_tokio::Tokio,
+        tls,
+        hclient_dns::Overrides::new(hclient_dns_system::SystemDns::new(hclient_rt_tokio::Tokio)),
+    );
+    let client = hclient::Client::builder(transport)
+        .build()
+        .map_err(|e| BuildError::Malformed(format!("client build: {e:?}")))?;
+    Ok(Arc::new(client))
+}
 
 /// What can go wrong before the runtime runs. Named refusals only —
 /// everything after `build` degrades quietly (spec §10).
@@ -45,8 +62,16 @@ impl std::error::Error for BuildError {}
 
 /// Decrement-on-drop guard per spawned task: the counter reads zero
 /// only when every task has ended.
-struct TaskGuard {
+pub(crate) struct TaskGuard {
     live: Arc<AtomicUsize>,
+}
+
+impl TaskGuard {
+    /// Register a live task (increments the counter).
+    pub(crate) fn new(live: Arc<AtomicUsize>) -> Self {
+        live.fetch_add(1, Ordering::SeqCst);
+        TaskGuard { live }
+    }
 }
 
 impl Drop for TaskGuard {
@@ -55,10 +80,13 @@ impl Drop for TaskGuard {
     }
 }
 
-/// Shared runtime core the Handle fronts. The cache lives behind a
-/// sync Mutex: publish/lookup are short, non-awaiting sections.
+/// Shared runtime core the Handle fronts. ONE cache rule: the
+/// profile's own cache is the only store — the Handle, the publisher,
+/// and persistence all read and write it, so the publisher's
+/// monotonicity anchor (`last_own_signed_at`) sees exactly what the
+/// Handle persisted across restarts.
 struct Core {
-    cache: Mutex<DiscoveryCache>,
+    rt: Arc<ProfileRuntime>,
     cache_path: Option<std::path::PathBuf>,
     stopped: watch::Receiver<bool>,
     live: Arc<AtomicUsize>,
@@ -74,7 +102,9 @@ impl Core {
             return Err("unverifiable record".to_string());
         }
         let now = connectome_node::runtime::now_secs();
-        self.cache
+        self.rt
+            .profile
+            .cache
             .lock()
             .expect("cache lock")
             .insert(a.clone(), Source::Dht, now)
@@ -82,7 +112,7 @@ impl Core {
     }
 
     fn lookup(&self, id: &HashCite, now: u64) -> Result<Vec<(Announce, Source)>, String> {
-        let cache = self.cache.lock().expect("cache lock");
+        let cache = self.rt.profile.cache.lock().expect("cache lock");
         let hits = cache.lookup_with_source(id);
         // Expiry is judged here, on the caller's clock — a cached
         // record past its own death never surfaces.
@@ -97,14 +127,14 @@ impl Core {
         Ok(RuntimeStatus {
             mode: self.mode_str,
             sources: self.live.load(Ordering::SeqCst),
-            entries: self.cache.lock().expect("cache lock").size(),
+            entries: self.rt.profile.cache.lock().expect("cache lock").size(),
         })
     }
 
     /// Persist — the last thing `stop` does.
     fn persist(&self) {
         if let Some(path) = &self.cache_path {
-            let cache = self.cache.lock().expect("cache lock");
+            let cache = self.rt.profile.cache.lock().expect("cache lock");
             if let Err(e) = connectome_node::runtime::persist_cache(&cache, path) {
                 eprintln!("connectome-runtime: cache persist failed: {e}");
             }
@@ -151,6 +181,7 @@ pub struct Runtime {
     core: Arc<Core>,
     stop_tx: watch::Sender<bool>,
     origin_addr: Option<std::net::SocketAddr>,
+    tracker: crate::address::AddressTracker,
     /// Set when `stop` has run; a second stop is a no-op.
     stopped: bool,
 }
@@ -161,7 +192,7 @@ impl Runtime {
     /// immediately; bind failures surface here, named.
     pub fn build(
         cfg: RuntimeConfig,
-        _rt: Arc<ProfileRuntime>,
+        rt: Arc<ProfileRuntime>,
     ) -> Result<(Runtime, Handle), BuildError> {
         let mode = match cfg.mode {
             // No attach module yet (Task 11): nothing answers the
@@ -175,17 +206,23 @@ impl Runtime {
             Mode::Embed | Mode::Auto => Mode::Embed,
         };
 
-        // Cache first (spec §10): backends start against loaded state.
-        let cache = match &cfg.cache_path {
-            Some(path) => connectome_node::runtime::load_cache(DiscoveryCache::default(), path)
-                .map_err(|e| BuildError::Malformed(format!("cache load: {e}")))?,
-            None => DiscoveryCache::default(),
-        };
+        // Cache first (spec §10): backends start against loaded
+        // state — the profile's cache is the one cache, so the file
+        // loads into it before anything spawns.
+        {
+            let mut cache = rt.profile.cache.lock().expect("cache lock");
+            if let Some(path) = &cfg.cache_path {
+                let loaded =
+                    connectome_node::runtime::load_cache(std::mem::take(&mut *cache), path)
+                        .map_err(|e| BuildError::Malformed(format!("cache load: {e}")))?;
+                *cache = loaded;
+            }
+        }
 
         let (stop_tx, stop_rx) = watch::channel(false);
         let live = Arc::new(AtomicUsize::new(0));
         let core = Arc::new(Core {
-            cache: Mutex::new(cache),
+            rt: Arc::clone(&rt),
             cache_path: cfg.cache_path.clone(),
             stopped: stop_rx.clone(),
             live: Arc::clone(&live),
@@ -201,7 +238,54 @@ impl Runtime {
             None => None,
         };
 
-        // Backend tasks (mDNS/PX/DHT/NAT/publisher) land in Tasks 6–10.
+        // Publisher (Task 6): the address tracker starts from the
+        // profile endpoint's real bind; NAT/interface drivers (Task
+        // 10) `update` it later — each change re-publishes.
+        let tracker_for_runtime = crate::address::AddressTracker::new();
+        let tracker = tracker_for_runtime.clone();
+        if let Ok(la) = rt.local_addr() {
+            // `0.0.0.0:port` advertises as loopback for the local
+            // cache view (same convention as the daemon's IPC path).
+            let concrete = if la.ip().is_unspecified() {
+                std::net::SocketAddr::from(([127, 0, 0, 1], la.port()))
+            } else {
+                la
+            };
+            tracker.update(vec![concrete]);
+        }
+        // dsrv sinks: only explicit URLs here. The embedded origin is
+        // a *server*, not automatically a publish target — publishing
+        // to self is a no-op the round would skip anyway (the record
+        // is already in the local cache).
+        let dsrv_sinks: Vec<(String, connectome_dsrv::client::DsrvClient)> = cfg
+            .dsrv_urls
+            .iter()
+            .filter_map(|url| {
+                connectome_dsrv::client::normalize_base(url)
+                    .ok()
+                    .map(|base| {
+                        let client = match &cfg.dsrv_client {
+                            Some(c) => connectome_dsrv::client::DsrvClient::new(Arc::clone(c)),
+                            None => connectome_dsrv::client::DsrvClient::new(
+                                build_default_client().expect("default client composes"),
+                            ),
+                        };
+                        (base, client)
+                    })
+            })
+            .collect();
+        tokio::spawn(crate::publisher::publish_task(
+            Arc::clone(&rt),
+            tracker,
+            crate::publisher::PublishSinks {
+                dsrv: dsrv_sinks,
+                dht: None, // Task 9 wires the overlay receiver
+            },
+            cfg.ttl_secs,
+            cfg.roles,
+            stop_rx.clone(),
+            Arc::clone(&live),
+        ));
 
         let handle = Handle {
             core: Arc::clone(&core),
@@ -210,9 +294,17 @@ impl Runtime {
             core,
             stop_tx,
             origin_addr,
+            tracker: tracker_for_runtime,
             stopped: false,
         };
         Ok((runtime, handle))
+    }
+
+    /// The runtime's address tracker — the same instance the
+    /// publisher task watches. NAT/interface drivers call
+    /// `update()` on this; every change re-publishes.
+    pub fn tracker(&self) -> crate::address::AddressTracker {
+        self.tracker.clone()
     }
 
     /// The embedded origin's bound address, when configured. A `:0`

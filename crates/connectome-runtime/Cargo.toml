@@ -9,15 +9,50 @@ rust-version.workspace = true
 connectome-crypto = { path = "../connectome-crypto" }
 connectome-discovery = { path = "../connectome-discovery" }
 connectome-node = { path = "../connectome-node" }
-# Origin arm rides dsrv; h3 transport behind this crate's own feature.
-connectome-dsrv = { path = "../connectome-dsrv", default-features = false, features = ["http1"] }
-# Client type lives in RuntimeConfig (`dsrv_client`); transports are
-# composed by callers and handed in via that field (Task 6 wires the
-# default composition).
+# Origin + client arms ride dsrv; h3 transport behind this crate's own
+# feature.
+connectome-dsrv = { path = "../connectome-dsrv", default-features = false, features = ["http1", "client"] }
+# Client type lives in RuntimeConfig (`dsrv_client`) and PublishSinks;
+# `build_default_client` composes the production transport here.
 hclient = { path = "../../../../hclient/crates/hclient", default-features = false }
+hclient-native = { path = "../../../../hclient/crates/hclient-native", default-features = false }
+hclient-rt-tokio = { path = "../../../../hclient/crates/hclient-rt-tokio", default-features = false }
+hclient-dns = { path = "../../../../hclient/crates/hclient-dns", default-features = false }
+hclient-dns-system = { path = "../../../../hclient/crates/hclient-dns-system", default-features = false }
+# Production TLS: the operating system's certificate store via the
+# platform verifier (spec §8 — CDN fronts present public-CA certs).
+hclient-tls-rustls = { path = "../../../../hclient/crates/hclient-tls-rustls", default-features = false, features = ["platform-verifier"] }
 tokio.workspace = true
 
 [features]
 default = []
 # Forward dsrv's h3 origin arm: DsrvTransport::H3 becomes servable.
 h3 = ["connectome-dsrv/h3"]
+
+[dev-dependencies]
+getrandom.workspace = true
+proptest.workspace = true
+
+# Test transports for the dsrv sink test (loopback, insecure-TLS
+# rustls); the production composition lives behind
+# `build_default_client` with the platform verifier.
+[dev-dependencies.hclient-native]
+path = "../../../../hclient/crates/hclient-native"
+default-features = false
+
+[dev-dependencies.hclient-rt-tokio]
+path = "../../../../hclient/crates/hclient-rt-tokio"
+default-features = false
+
+[dev-dependencies.hclient-dns]
+path = "../../../../hclient/crates/hclient-dns"
+default-features = false
+
+[dev-dependencies.hclient-dns-system]
+path = "../../../../hclient/crates/hclient-dns-system"
+default-features = false
+
+[dev-dependencies.hclient-tls-rustls]
+path = "../../../../hclient/crates/hclient-tls-rustls"
+default-features = false
+features = ["dangerous-insecure"]

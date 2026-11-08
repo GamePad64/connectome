@@ -77,6 +77,11 @@ pub struct RuntimeConfig {
     pub cache_path: Option<PathBuf>,
     /// Own-record TTL for the publisher (Task 6).
     pub ttl_secs: u32,
+    /// Role bits the publisher signs into the own record. Roles
+    /// belong to the profile owner — the daemon sets `client() |
+    /// relay()` when it runs the relay role (Task 12); everything
+    /// else stays `client()`.
+    pub roles: connectome_discovery::roles::Roles,
 }
 
 impl RuntimeConfig {
@@ -96,6 +101,7 @@ impl RuntimeConfig {
             policy: None,
             cache_path: None,
             ttl_secs: 3600,
+            roles: connectome_discovery::roles::Roles::client(),
         }
     }
 }

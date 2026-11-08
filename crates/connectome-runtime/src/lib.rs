@@ -6,6 +6,8 @@
 //! discovery IPC; auto picks attach when a daemon answers, embed
 //! otherwise (spec §9).
 
+pub mod address;
 pub mod attach;
 pub mod config;
+pub mod publisher;
 pub mod runtime;

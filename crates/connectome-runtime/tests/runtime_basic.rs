@@ -66,16 +66,30 @@ async fn embed_build_and_stop_roundtrip() {
         .lookup(&rt.crypto_id(), connectome_node::runtime::now_secs())
         .await
         .expect("lookup");
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].0.encode(), a.encode());
+    // The publisher task (Task 6) races its own first round, so the
+    // cache may already hold the profile's published record too.
+    assert!(
+        hits.iter().any(|(h, _)| h.encode() == a.encode()),
+        "the published record is in the cache"
+    );
 
     runtime.stop().await;
 
-    // The cache persisted to disk and reloads through node's loader.
+    // The cache persisted to disk and reloads through node's loader:
+    // the published record (the test's or the publisher's own —
+    // either survives) is present after the reload.
     assert!(cache_path.exists(), "cache file written on stop");
     let reloaded = connectome_node::runtime::load_cache(DiscoveryCache::default(), &cache_path)
         .expect("reload");
-    assert_eq!(reloaded.size(), 1, "record survived the roundtrip");
+    assert!(reloaded.size() >= 1, "record survived the roundtrip");
+    let own = rt.crypto_id();
+    assert!(
+        reloaded
+            .lookup(&own)
+            .iter()
+            .any(|h| h.encode() == a.encode()),
+        "the exact published record survived the roundtrip"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -105,7 +119,13 @@ async fn pin_stop_word_blocks_publishes() {
         .lookup(&rt.crypto_id(), connectome_node::runtime::now_secs())
         .await
         .expect("lookup still answers from cache");
-    assert!(hits.is_empty(), "the refused record never landed");
+    // The refused record never landed: every hit that IS in the cache
+    // is the publisher task's own earlier round, not `a` (distinct
+    // signature — the publisher signed with the current address set).
+    assert!(
+        hits.iter().all(|(h, _)| h.encode() != a.encode()),
+        "the refused record never landed"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
