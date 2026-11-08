@@ -5,3 +5,5 @@ pub mod contract;
 pub mod conformance;
 #[cfg(feature = "h3")]
 pub mod origin;
+#[cfg(feature = "client")]
+pub mod client;

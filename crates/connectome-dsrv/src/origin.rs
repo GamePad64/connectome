@@ -121,10 +121,25 @@ mod h3_arm {
         Endpoint, ServerConfig as QuinnServerConfig, crypto::rustls::QuicServerConfig,
     };
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    use std::sync::Arc;
+    use std::sync::{Arc, Once};
     use tokio::sync::watch;
 
+    static PROVIDER: Once = Once::new();
+
+    /// Install the aws-lc-rs provider as rustls' process default
+    /// (idempotent). The graph can carry two providers (this crate's
+    /// quinn/rustls stack is aws-lc-rs; an hclient-linked client stack
+    /// is ring) — with both present rustls refuses to guess, and every
+    /// `builder()` in the process panics. One default, installed once
+    /// before the first TLS config, settles it for the whole process.
+    fn provider_ready() {
+        PROVIDER.call_once(|| {
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        });
+    }
+
     fn server_endpoint(bind: std::net::SocketAddr) -> Result<(Endpoint, std::net::SocketAddr), OriginError> {
+        provider_ready();
         // Ephemeral self-signed cert — an origin holds records, never
         // keys (spec §2); fronted deployments terminate TLS at the edge.
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()])

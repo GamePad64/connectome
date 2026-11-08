@@ -21,14 +21,52 @@ h3-quinn = { version = "0.0.10", optional = true }
 bytes = { version = "1", optional = true }
 http = { version = "1", optional = true }
 
+# dsrv client (feature "client"): DsrvClient wraps the composed
+# hclient::Client the caller builds (transports live in dev-deps for
+# tests and in connectome-runtime for production).
+[dependencies.hclient]
+path = "../../../../hclient/crates/hclient"
+optional = true
+default-features = false
+
 [features]
 default = ["h3"]
 h3 = ["dep:quinn", "dep:rustls", "dep:rcgen", "dep:h3", "dep:h3-quinn", "dep:bytes", "dep:http"]
 http1 = []
-client = []
+client = ["dep:hclient", "dep:http"]
 
 [dev-dependencies]
 getrandom.workspace = true
+
+# hclient stack — tests only for now; the production composition
+# lives in connectome-runtime (plan Task 5). Path deps assume the
+# sibling checkout layout of this ecosystem.
+[dev-dependencies.hclient]
+path = "../../../../hclient/crates/hclient"
+default-features = false
+features = ["dangerous-insecure"]
+
+[dev-dependencies.hclient-native]
+path = "../../../../hclient/crates/hclient-native"
+default-features = false
+features = ["http3"]
+
+[dev-dependencies.hclient-rt-tokio]
+path = "../../../../hclient/crates/hclient-rt-tokio"
+default-features = false
+
+[dev-dependencies.hclient-dns]
+path = "../../../../hclient/crates/hclient-dns"
+default-features = false
+
+[dev-dependencies.hclient-dns-system]
+path = "../../../../hclient/crates/hclient-dns-system"
+default-features = false
+
+[dev-dependencies.hclient-tls-rustls]
+path = "../../../../hclient/crates/hclient-tls-rustls"
+default-features = false
+features = ["dangerous-insecure", "quic"]
 
 [dev-dependencies.quinn]
 workspace = true
