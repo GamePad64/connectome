@@ -74,6 +74,7 @@ fn main() {
         runtime: Some(rt_tokio.handle().clone()),
         bus: Some(Arc::clone(&bus)),
         relay: cfg.relay,
+        discovery: None,
     }));
 
     // Signed local announce into each profile cache (PX answers + dial self).

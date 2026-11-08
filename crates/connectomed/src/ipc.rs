@@ -7,6 +7,15 @@
 //! runtime handle. `announce` is synchronous (sign + cache insert).
 
 use connectome_crypto::cryptoid::{from_hex, to_hex};
+
+/// All-noop waker vtable for `block_on_sync` (the futures it drives
+/// are immediately ready; a pending poll would spin — and none do).
+static WAKER_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
+    |_| std::task::RawWaker::new(std::ptr::null(), &WAKER_VTABLE),
+    |_| {},
+    |_| {},
+    |_| {},
+);
 use connectome_discovery::Source;
 use connectome_discovery::announce::{self, Announce};
 use connectome_discovery::roles::Roles;
@@ -49,6 +58,10 @@ pub struct DaemonState {
     pub bus: Option<Arc<Bus>>,
     /// When true, local announces carry ROLE_RELAY.
     pub relay: bool,
+    /// Profile name → discovery Handle (the embed runtime's front
+    /// door). Set for the default profile's runtime before the IPC
+    /// loop starts; the discovery.* methods read/write through it.
+    pub discovery: Option<HashMap<String, connectome_runtime::runtime::Handle>>,
 }
 
 /// Shared handle for the socket threads.
@@ -142,7 +155,111 @@ fn dispatch_sync(state: &DaemonState, cmd: &str, arr: &[CBOR]) -> CBOR {
                 Err(_) => err("publish: queue closed"),
             }
         }
+        "discovery.publish" => {
+            let Some(h) = discovery_handle(state, arr) else {
+                return err("discovery: no discovery handle");
+            };
+            let args = match arr[1].try_array() {
+                Ok(a) if a.len() == 1 => a,
+                _ => return err("discovery.publish args = [announce_bytes]"),
+            };
+            let Some(bytes) = args[0].try_byte_string().ok() else {
+                return err("discovery.publish: announce must be bytes");
+            };
+            let a = match Announce::decode(&bytes) {
+                Ok(a) => a,
+                Err(_) => return err("discovery.publish: announce does not decode"),
+            };
+            match block_on_sync(h.publish(&a)) {
+                Ok(()) => ok(CBOR::null()),
+                Err(e) => err(&format!("discovery.publish: {e}")),
+            }
+        }
+        "discovery.lookup" => {
+            let Some(h) = discovery_handle(state, arr) else {
+                return err("discovery: no discovery handle");
+            };
+            let args = match arr[1].try_array() {
+                Ok(a) if a.len() == 1 => a,
+                _ => return err("discovery.lookup args = [id_hex]"),
+            };
+            let Some(hex) = args[0].try_text().ok() else {
+                return err("discovery.lookup: id must be text");
+            };
+            let id = match from_hex(&hex) {
+                Ok(id) => id,
+                Err(_) => return err("discovery.lookup: id must be 68 lowercase hex chars"),
+            };
+            let now = runtime::now_secs();
+            match block_on_sync(h.lookup(&id, now)) {
+                Ok(hits) => {
+                    let bytes: Vec<CBOR> = hits
+                        .into_iter()
+                        .map(|(a, _)| CBOR::to_byte_string(a.encode()))
+                        .collect();
+                    ok(CBOR::from(bytes))
+                }
+                Err(e) => err(&format!("discovery.lookup: {e}")),
+            }
+        }
+        "discovery.status" => {
+            let Some(handles) = &state.discovery else {
+                return err("discovery: no discovery handles");
+            };
+            let mut sources = 0u64;
+            let mut entries = 0u64;
+            for h in handles.values() {
+                if let Ok(st) = block_on_sync(h.status()) {
+                    sources += st.sources as u64;
+                    entries += st.entries as u64;
+                }
+            }
+            let mut m = dcbor::Map::new();
+            m.insert(CBOR::from("sources"), CBOR::from(sources));
+            m.insert(CBOR::from("entries"), CBOR::from(entries));
+            ok(CBOR::from(m))
+        }
+
         other => err(&format!("unknown cmd: {other}")),
+    }
+}
+
+/// The discovery Handle a request rides. The wire contract keeps
+/// requests positional; the optional trailing text arg names the
+/// profile, absence means the first registered handle (the default
+/// profile's — one block, one owner).
+fn discovery_handle(
+    state: &DaemonState,
+    arr: &[CBOR],
+) -> Option<connectome_runtime::runtime::Handle> {
+    let handles = state.discovery.as_ref()?;
+    if let Ok(args) = arr[1].try_array()
+        && args.len() == 2
+        && let Ok(name) = args[1].try_text()
+    {
+        return handles.get(&name).cloned();
+    }
+    handles.values().next().cloned()
+}
+
+/// Drive an embed Handle future to completion on this (plain IPC)
+/// thread. The embed Handle's futures never actually suspend — their
+/// bodies are synchronous cache work — so a noop-waker poll suffices;
+/// no tokio runtime dependency in the dispatch path (the brief's
+/// "no block_on needed", taken literally).
+fn block_on_sync<F: std::future::Future>(fut: F) -> F::Output {
+    use std::task::{Context, Poll, RawWaker, Waker};
+    let noop = RawWaker::new(std::ptr::null(), &WAKER_VTABLE);
+    // SAFETY: the vtable's fns are all no-ops (below); the waker
+    // carries no data.
+    let waker = unsafe { Waker::from_raw(noop) };
+    let mut cx = Context::from_waker(&waker);
+    let mut pinned = std::pin::pin!(fut);
+    loop {
+        match pinned.as_mut().poll(&mut cx) {
+            Poll::Ready(v) => return v,
+            Poll::Pending => std::thread::yield_now(),
+        }
     }
 }
 

@@ -3,4 +3,4 @@
 
 pub mod config;
 pub mod ipc;
-pub mod ipc_transport;
+pub use connectome_runtime::attach::transport as ipc_transport;

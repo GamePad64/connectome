@@ -143,27 +143,41 @@ impl Core {
 }
 
 /// Clonable front door. Answers after stop (`lookup`, `status`);
-/// `publish` refuses by name.
+/// `publish` refuses by name. In Attach mode every call rides the
+/// daemon's discovery IPC (the branch lives here, on the async
+/// surface — the embed core stays sync underneath).
 #[derive(Clone)]
 pub struct Handle {
     core: Arc<Core>,
+    attach: Option<crate::attach::Client>,
 }
 
 impl Handle {
     /// Verify and admit a record into the discovery cache (source:
     /// Dht — the global plane). Refused after stop.
     pub async fn publish(&self, a: &Announce) -> Result<(), String> {
-        self.core.publish(a)
+        match &self.attach {
+            Some(client) => client.publish(a).await,
+            None => self.core.publish(a),
+        }
     }
 
-    /// Cached records for `id`, expired ones filtered on `now`.
+    /// Cached records for `id`, expired ones filtered on `now` (the
+    /// attach client forwards — the daemon judges expiry on its own
+    /// clock).
     pub async fn lookup(&self, id: &HashCite, now: u64) -> Result<Vec<(Announce, Source)>, String> {
-        self.core.lookup(id, now)
+        match &self.attach {
+            Some(client) => client.lookup(id, now).await,
+            None => self.core.lookup(id, now),
+        }
     }
 
     /// Mode string, live-task count, cache entry count.
     pub async fn status(&self) -> Result<RuntimeStatus, String> {
-        self.core.status()
+        match &self.attach {
+            Some(client) => client.status().await,
+            None => self.core.status(),
+        }
     }
 }
 
@@ -195,15 +209,21 @@ impl Runtime {
         rt: Arc<ProfileRuntime>,
     ) -> Result<(Runtime, Handle), BuildError> {
         let mode = match cfg.mode {
-            // No attach module yet (Task 11): nothing answers the
-            // daemon probe, so Attach refuses and Auto falls to
-            // embed — what the Task 5 tests pin.
+            Mode::Embed => Mode::Embed,
+            // Attach: the daemon must answer the discovery probe —
+            // named refusal at build (spec §3: mode chosen at build,
+            // never switches mid-life).
             Mode::Attach => {
-                return Err(BuildError::Attach(
-                    "no daemon socket to attach to".to_string(),
-                ));
+                crate::attach::Client::connect(&crate::attach::default_base())
+                    .map_err(|e| BuildError::Attach(e.to_string()))?;
+                Mode::Attach
             }
-            Mode::Embed | Mode::Auto => Mode::Embed,
+            // Auto: attach when a daemon answers, embed otherwise —
+            // the quiet choice.
+            Mode::Auto => match crate::attach::Client::connect(&crate::attach::default_base()) {
+                Ok(_) => Mode::Attach,
+                Err(_) => Mode::Embed,
+            },
         };
 
         // Cache first (spec §10): backends start against loaded
@@ -221,6 +241,16 @@ impl Runtime {
 
         let (stop_tx, stop_rx) = watch::channel(false);
         let live = Arc::new(AtomicUsize::new(0));
+        // Attach mode serves through the daemon client; the embed
+        // core stays constructed (the profile's local cache keeps
+        // loading — persistence law) but is never served.
+        let attach_client = match mode {
+            Mode::Attach => Some(
+                crate::attach::Client::connect(&crate::attach::default_base())
+                    .map_err(|e| BuildError::Attach(e.to_string()))?,
+            ),
+            Mode::Embed | Mode::Auto => None,
+        };
         let core = Arc::new(Core {
             rt: Arc::clone(&rt),
             cache_path: cfg.cache_path.clone(),
@@ -357,6 +387,7 @@ impl Runtime {
 
         let handle = Handle {
             core: Arc::clone(&core),
+            attach: attach_client,
         };
         let runtime = Runtime {
             core,

@@ -20,6 +20,7 @@ fn state_with_queue(
         runtime: None,
         bus: None,
         relay: false,
+        discovery: None,
     }))
 }
 

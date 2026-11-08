@@ -19,6 +19,9 @@ connectome-discovery = { path = "../connectome-discovery" }
 connectome-gossip = { path = "../connectome-gossip" }
 connectome-relay = { path = "../connectome-relay" }
 connectome-node = { path = "../connectome-node" }
+# ipc_transport moved into the runtime's attach module; the lib.rs
+# re-export keeps ctl + tests compiling untouched.
+connectome-runtime = { path = "../connectome-runtime" }
 connectome-session = { path = "../connectome-session" }
 dcbor.workspace = true
 tokio.workspace = true
@@ -30,3 +33,6 @@ serde = { version = "1", features = ["derive"] }
 [dev-dependencies]
 getrandom.workspace = true
 rand_core.workspace = true
+# Discovery IPC tests ride the runtime's Handle (embed side) and a
+# live ProfileRuntime fixture.
+connectome-runtime = { path = "../connectome-runtime" }
