@@ -81,3 +81,56 @@ fn ping_wire_roundtrip() {
     let req = dht::encode_ping();
     assert!(dht::serve_ping(&req));
 }
+
+// -- FIND_NODE (Task 8) -------------------------------------------------------
+
+#[test]
+fn find_node_roundtrip_orders_by_xor() {
+    // Shuffled candidates come back nearest-first, capped at K: the
+    // served order equals route_toward's over the same set.
+    let mk = |b: u8| -> HashCite { HashCite::new_sha256(&[b; 32]) };
+    let target = mk(0x00);
+    let mut cands = vec![mk(0x80), mk(0x01), mk(0xFF), mk(0x02), mk(0x40)];
+    // Fisher-Yates with the workspace RNG — no shuffle helper needed
+    // (rand is not a workspace dependency).
+    for i in (1..cands.len()).rev() {
+        let mut b = [0u8; 8];
+        getrandom::fill(&mut b).unwrap();
+        let j = u64::from_le_bytes(b) as usize % (i + 1);
+        cands.swap(i, j);
+    }
+    let req = dht::encode_find_node(&target);
+    let served = dht::serve_find_node(&req, &cands);
+    let expected = dht::route_toward(&target, cands.clone());
+    assert!(served.len() <= dht::K, "reply capped at K");
+    let n = served.len();
+    assert_eq!(served, expected[..n], "served order is XOR-nearest-first");
+}
+
+#[test]
+fn find_node_malformed_is_empty() {
+    // The family's serve_* convention: unparseable bytes answer
+    // empty, never panic.
+    assert!(dht::serve_find_node(&[0xff, 0x00], &[]).is_empty());
+    assert!(dht::serve_find_node(&[], &[]).is_empty());
+    // Wrong tag (STORE shape) → empty.
+    let a = signed_at("10.1.0.3:1", 1_700_000_000);
+    assert!(
+        dht::serve_find_node(&dht::encode_store(&a), &[]).is_empty(),
+        "wrong verb parses to nothing"
+    );
+}
+
+#[test]
+fn find_node_ids_only_no_records() {
+    // The reply carries ids only — records ride FIND_VALUE. Types
+    // say it; the pin is that serving needs no cache at all (a
+    // cache-less responder still answers from its candidate list).
+    let mk = |b: u8| -> HashCite { HashCite::new_sha256(&[b; 32]) };
+    let target = mk(0x10);
+    let cands = vec![mk(0x11), mk(0x12)];
+    let req = dht::encode_find_node(&target);
+    let served = dht::serve_find_node(&req, &cands);
+    assert_eq!(served.len(), 2);
+    assert_eq!(served[0], mk(0x11), "nearest first");
+}

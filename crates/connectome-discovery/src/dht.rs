@@ -7,6 +7,8 @@
 //! * `DHT_STORE  [announce_bytes]` → `["ok"] | ["err", reason]`
 //! * `DHT_FIND_VALUE [id_triple]`  → `[announce_bytes...]` (empty: no hit)
 //! * `DHT_PING []`                 → `[]`
+//! * `DHT_FIND_NODE [id_triple]`   → `[id_triple...]` (up to k
+//!   nearest ids, nearest first; records ride FIND_VALUE)
 //!
 //! **Signature verified before accepting STORE** (Review Focus 4): a
 //! forged announce never enters the node's cache, so FIND_VALUE can only
@@ -30,6 +32,7 @@ pub const K: usize = 16;
 const TAG_STORE: u64 = 1;
 const TAG_FIND: u64 = 2;
 const TAG_PING: u64 = 3;
+pub const TAG_FIND_NODE: u64 = 4;
 
 fn cite_cbor(c: &HashCite) -> CBOR {
     let mut triple = [0u8; 66];
@@ -92,6 +95,36 @@ pub fn serve_find_value(request: &[u8], cache: &DiscoveryCache) -> Vec<Announce>
         return Vec::new();
     };
     cache.lookup(&id).into_iter().cloned().collect()
+}
+
+// -- FIND_NODE ---------------------------------------------------------------
+
+/// `[TAG_FIND_NODE, target_triple_bytes]` — ask a peer for the ids
+/// it knows nearest the target.
+pub fn encode_find_node(target: &HashCite) -> Vec<u8> {
+    CBOR::from(vec![CBOR::from(TAG_FIND_NODE), cite_cbor(target)]).to_cbor_data()
+}
+
+/// Serve FIND_NODE: up to K candidate ids nearest the request's
+/// target by XOR, nearest first. Ids only — records ride FIND_VALUE.
+/// Malformed request → empty vec (the family's serve_* convention);
+/// the verb is read-only, nothing to verify.
+pub fn serve_find_node(request: &[u8], candidates: &[HashCite]) -> Vec<HashCite> {
+    let Some(target) = (|| {
+        let arr = CBOR::try_from_data(request).ok()?.try_array().ok()?;
+        if arr.len() != 2
+            || u64::try_from(i64::try_from(arr[0].clone()).ok()?).ok()? != TAG_FIND_NODE
+        {
+            return None;
+        }
+        let b = arr[1].try_byte_string().ok()?;
+        HashCite::decode(b.as_slice()).map(|(c, _)| c).ok()
+    })() else {
+        return Vec::new();
+    };
+    let mut sorted = route_toward(&target, candidates.to_vec());
+    sorted.truncate(K);
+    sorted
 }
 
 // -- PING --------------------------------------------------------------------
