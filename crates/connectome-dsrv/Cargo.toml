@@ -1,0 +1,16 @@
+[package]
+name = "connectome-dsrv"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+connectome-crypto = { path = "../connectome-crypto" }
+connectome-discovery = { path = "../connectome-discovery" }
+dcbor.workspace = true
+rand_core.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+getrandom.workspace = true
