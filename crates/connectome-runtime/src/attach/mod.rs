@@ -97,10 +97,11 @@ impl Client {
         })
     }
 
-    /// One raw framed exchange; the reply CBOR back. Exposed for
-    /// tests (wire-shape assertions) and the build-time probe.
-    pub async fn ask_raw(&self, req: &dcbor::CBOR) -> Result<dcbor::CBOR, String> {
-        let bytes = req.to_cbor_data();
+    /// One raw framed exchange; the reply bytes → CBOR. `dcbor::CBOR`
+    /// is `Rc`-backed (`!Send`): the caller hands request BYTES so
+    /// nothing `Rc` lives across the await — spawned futures holding
+    /// a `Handle` stay `Send`.
+    async fn ask_raw_bytes(&self, bytes: Vec<u8>) -> Result<dcbor::CBOR, String> {
         let base = self.base.clone();
         let reply: Vec<u8> = tokio::task::spawn_blocking(move || {
             let mut sock = transport::connect(&base).map_err(|e| e.to_string())?;
@@ -112,13 +113,22 @@ impl Client {
             .map_err(|e| format!("reply does not decode: {e:?}"))
     }
 
+    /// One raw framed exchange; the reply CBOR back. Exposed for
+    /// tests (wire-shape assertions) and the build-time probe.
+    pub async fn ask_raw(&self, req: &dcbor::CBOR) -> Result<dcbor::CBOR, String> {
+        self.ask_raw_bytes(req.to_cbor_data()).await
+    }
+
     /// Verify-before-store on the daemon side; `Source::Dht` there.
     pub async fn publish(&self, a: &Announce) -> Result<(), String> {
-        let req = request_bytes(
-            "discovery.publish",
-            dcbor::CBOR::from(vec![dcbor::CBOR::to_byte_string(a.encode())]),
-        );
-        let reply = self.ask_raw(&req).await?;
+        let bytes = {
+            let req = request_bytes(
+                "discovery.publish",
+                dcbor::CBOR::from(vec![dcbor::CBOR::to_byte_string(a.encode())]),
+            );
+            req.to_cbor_data()
+        };
+        let reply = self.ask_raw_bytes(bytes).await?;
         expect_ok(&reply, "publish")
     }
 
@@ -131,11 +141,14 @@ impl Client {
     ) -> Result<Vec<(Announce, connectome_discovery::Source)>, String> {
         let _ = now; // the daemon judges expiry on its own clock
         let hex = connectome_crypto::cryptoid::to_hex(id);
-        let req = request_bytes(
-            "discovery.lookup",
-            dcbor::CBOR::from(vec![dcbor::CBOR::from(hex)]),
-        );
-        let reply = self.ask_raw(&req).await?;
+        let bytes = {
+            let req = request_bytes(
+                "discovery.lookup",
+                dcbor::CBOR::from(vec![dcbor::CBOR::from(hex)]),
+            );
+            req.to_cbor_data()
+        };
+        let reply = self.ask_raw_bytes(bytes).await?;
         let map = reply
             .try_map()
             .map_err(|_| "lookup: reply is not a map".to_string())?;
@@ -161,7 +174,7 @@ impl Client {
             "discovery.status",
             dcbor::CBOR::from(Vec::<dcbor::CBOR>::new()),
         );
-        let reply = self.ask_raw(&req).await?;
+        let reply = self.ask_raw_bytes(req.to_cbor_data()).await?;
         let map = reply
             .try_map()
             .map_err(|_| "status: reply is not a map".to_string())?;
