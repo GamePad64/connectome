@@ -50,8 +50,7 @@ fn dns() -> hclient_dns::Overrides<hclient_dns_system::SystemDns<hclient_rt_toki
 
 fn http11_client() -> Arc<hclient::Client> {
     provider_ready();
-    let transport =
-        hclient_native::Native::new(hclient_rt_tokio::Tokio, insecure_tls(), dns());
+    let transport = hclient_native::Native::new(hclient_rt_tokio::Tokio, insecure_tls(), dns());
     Arc::new(
         hclient::Client::builder(transport)
             .build()
@@ -61,8 +60,8 @@ fn http11_client() -> Arc<hclient::Client> {
 
 fn h3_client() -> Arc<hclient::Client> {
     provider_ready();
-    let h3 = hclient_native::H3::new(hclient_rt_tokio::Tokio, insecure_tls(), dns())
-        .expect("h3 stages");
+    let h3 =
+        hclient_native::H3::new(hclient_rt_tokio::Tokio, insecure_tls(), dns()).expect("h3 stages");
     let transport = hclient_native::Native::new(hclient_rt_tokio::Tokio, insecure_tls(), dns())
         .http3(h3)
         .expect("http3 negotiated");
@@ -125,11 +124,7 @@ impl TableOrigin for ClientOrigin {
         }
         // Valid rows go through the client API itself — the pass is
         // the client's semantics, not the transport's.
-        match self
-            .client
-            .put(&self.base, &a, contract::now_secs())
-            .await
-        {
+        match self.client.put(&self.base, &a, contract::now_secs()).await {
             Ok(PutAck::Stored) => 200,
             Ok(PutAck::Stale) => 409,
             Err(ClientError::Refused(r)) => r.status(),
@@ -162,6 +157,7 @@ async fn fresh_h3() -> (SocketAddr, OriginHandle) {
     let h = serve_h3(OriginConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         store_capacity: 64,
+        policy: None,
     })
     .await
     .expect("h3 origin");
@@ -172,6 +168,7 @@ async fn fresh_http1() -> (SocketAddr, OriginHandle) {
     let h = serve_http1(OriginConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         store_capacity: 64,
+        policy: None,
     })
     .await
     .expect("http1 origin");
@@ -278,7 +275,10 @@ async fn expired_in_flight_returns_none() {
     let (sk, _) = generate_keypair(&mut rng());
     let a = signed_record(&sk, 60);
     let id = a.crypto_id.clone();
-    assert!(matches!(client.put(&base, &a, now).await, Ok(PutAck::Stored)));
+    assert!(matches!(
+        client.put(&base, &a, now).await,
+        Ok(PutAck::Stored)
+    ));
 
     // the record is still alive at the origin…
     let raw = client
@@ -290,13 +290,7 @@ async fn expired_in_flight_returns_none() {
     assert_eq!(raw.status().as_u16(), 200, "origin still serves it");
 
     // …but past its expiry, the client answers None — never a dead record.
-    assert!(
-        client
-            .get(&base, &id, now + 61)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(client.get(&base, &id, now + 61).await.unwrap().is_none());
     // and exactly at expiry it is still served (house boundary: now > exp).
     assert!(client.get(&base, &id, now + 60).await.unwrap().is_some());
 }

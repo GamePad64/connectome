@@ -64,10 +64,7 @@ async fn http1_request(
         if line.is_empty() {
             break;
         }
-        if let Some(v) = line
-            .to_ascii_lowercase()
-            .strip_prefix("cache-control:")
-        {
+        if let Some(v) = line.to_ascii_lowercase().strip_prefix("cache-control:") {
             cache_control = Some(v.trim().to_string());
         }
     }
@@ -83,24 +80,15 @@ struct Http1Origin {
 
 impl TableOrigin for Http1Origin {
     async fn put(&mut self, key: &str, body: &[u8]) -> u16 {
-        let (status, _, _) = http1_request(
-            self.addr,
-            "PUT",
-            &format!("/v1/kv/{key}"),
-            Some(body),
-        )
-        .await;
+        let (status, _, _) =
+            http1_request(self.addr, "PUT", &format!("/v1/kv/{key}"), Some(body)).await;
         status
     }
 
     async fn get(&mut self, key: &str) -> Result<Vec<u8>, u16> {
         let (status, body, _) =
             http1_request(self.addr, "GET", &format!("/v1/kv/{key}"), None).await;
-        if status == 200 {
-            Ok(body)
-        } else {
-            Err(status)
-        }
+        if status == 200 { Ok(body) } else { Err(status) }
     }
 }
 
@@ -108,6 +96,7 @@ async fn fresh_origin() -> (SocketAddr, connectome_dsrv::origin::OriginHandle) {
     let h = serve_http1(OriginConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         store_capacity: 64,
+        policy: None,
     })
     .await
     .expect("origin binds");
@@ -126,12 +115,14 @@ async fn bind_busy_is_named_error() {
     let first = serve_http1(OriginConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         store_capacity: 8,
+        policy: None,
     })
     .await
     .expect("first binds");
     let second = serve_http1(OriginConfig {
         bind: first.local_addr,
         store_capacity: 8,
+        policy: None,
     })
     .await;
     assert!(matches!(
@@ -145,7 +136,13 @@ async fn bind_busy_is_named_error() {
 async fn oversize_put_is_413() {
     let (addr, _h) = fresh_origin().await;
     let big = vec![0u8; connectome_dsrv::contract::MAX_RECORD_BYTES + 1];
-    let (status, _, cc) = http1_request(addr, "PUT", &format!("/v1/kv/{}", "a".repeat(68)), Some(&big)).await;
+    let (status, _, cc) = http1_request(
+        addr,
+        "PUT",
+        &format!("/v1/kv/{}", "a".repeat(68)),
+        Some(&big),
+    )
+    .await;
     assert_eq!(status, 413);
     assert_eq!(cc, None, "refusals carry no cache headers");
 }
@@ -238,7 +235,8 @@ async fn well_known_and_cache_control_headers() {
     let cc = cc.expect("200 carries cache-control");
     assert!(cc.starts_with("max-age="), "got {cc}");
 
-    let (miss, _, miss_cc) = http1_request(addr, "GET", &format!("/v1/kv/{}", "c".repeat(68)), None).await;
+    let (miss, _, miss_cc) =
+        http1_request(addr, "GET", &format!("/v1/kv/{}", "c".repeat(68)), None).await;
     assert_eq!(miss, 404);
     assert_eq!(miss_cc.as_deref(), Some("max-age=30"));
 }

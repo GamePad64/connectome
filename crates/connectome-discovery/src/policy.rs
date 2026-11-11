@@ -8,8 +8,10 @@
 
 use connectome_crypto::hashcite::HashCite;
 
-/// Who is admitted to this node's subnet view.
-pub trait SubnetPolicy {
+/// Who is admitted to this node's subnet view. `Send + Sync`: the
+/// policy lives on the shared `ProfileRuntime` and is consulted from
+/// every backend task (tokio spawned futures must carry it).
+pub trait SubnetPolicy: Send + Sync {
     fn admit(&self, id: &HashCite) -> bool;
     /// Tier name for diagnostics ("open" | "static"; above: "journal").
     fn tier(&self) -> &'static str;

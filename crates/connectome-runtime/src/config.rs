@@ -107,7 +107,10 @@ pub struct RuntimeConfig {
     /// client (Task 6: platform-verifier TLS, system DNS); direct
     /// self-signed deployments hand in their own client here.
     pub dsrv_client: Option<Arc<hclient::Client>>,
-    /// Discovery/gossip admission scope. `None` → OpenPolicy.
+    /// Discovery/gossip admission scope. Live law (meshveil consumption
+    /// design §3.3): installed on the profile at `build`, every cache
+    /// entry point (STORE, PX, dsrv PUT, IPC publish, mDNS) consults
+    /// it. `None` → open admission.
     pub policy: Option<Arc<dyn SubnetPolicy>>,
     /// Persist the discovery cache here on stop; load on build.
     pub cache_path: Option<PathBuf>,

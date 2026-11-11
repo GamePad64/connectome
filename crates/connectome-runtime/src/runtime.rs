@@ -101,6 +101,12 @@ impl Core {
         if !a.verify() {
             return Err("unverifiable record".to_string());
         }
+        // The IPC/Handle door obeys the same admission law as STORE,
+        // PX, dsrv, and mDNS (spec §3.3). Self-records pass: the node's
+        // own id is always in its policy's allow set.
+        if !self.rt.policy_allows(&a.crypto_id) {
+            return Err("policy refuses record".to_string());
+        }
         let now = connectome_node::runtime::now_secs();
         self.rt
             .profile
@@ -208,16 +214,10 @@ impl Runtime {
         cfg: RuntimeConfig,
         rt: Arc<ProfileRuntime>,
     ) -> Result<(Runtime, Handle), BuildError> {
-        // A set policy must never silently mean open admission —
-        // name the seam until the members-only follow-up wires it
-        // (final-review I6; spec §8's admission law).
-        if cfg.policy.is_some() {
-            return Err(BuildError::Malformed(
-                "policy: admission policy lands with the members-only wiring (meshveil \
-                 consumption); refuse-to-be-ignored beats silently-open"
-                    .to_string(),
-            ));
-        }
+        // A set policy is now live admission law (meshveil consumption
+        // design §3.3): install it on the profile; every cache entry
+        // point checks `policy_allows` (None = open admission).
+        rt.set_policy(cfg.policy.clone());
         let mode = match cfg.mode {
             Mode::Embed => Mode::Embed,
             // Attach: the daemon must answer the discovery probe —
@@ -274,7 +274,7 @@ impl Runtime {
         });
 
         let origin_addr = match &cfg.origin {
-            Some(origin_cfg) => Some(spawn_origin(origin_cfg, stop_rx.clone(), &live)?),
+            Some(origin_cfg) => Some(spawn_origin(origin_cfg, &rt, stop_rx.clone(), &live)?),
             None => None,
         };
 
@@ -481,9 +481,22 @@ impl Runtime {
 /// named-failure point (spec §10).
 fn spawn_origin(
     cfg: &crate::config::DsrvOriginCfg,
+    rt: &Arc<ProfileRuntime>,
     stop_rx: watch::Receiver<bool>,
     live: &Arc<AtomicUsize>,
 ) -> Result<std::net::SocketAddr, BuildError> {
+    // The profile's policy rides into the origin as a byte gate (the
+    // dsrv crate must not depend on connectome-node): same law, five
+    // doors (spec §3.3).
+    let policy_gate: Option<connectome_dsrv::origin::AdmissionGate> = {
+        let rt = Arc::clone(rt);
+        Some(std::sync::Arc::new(move |wire: &[u8; 34]| {
+            match connectome_crypto::hashcite::HashCite::decode(wire) {
+                Ok((id, _)) => rt.policy_allows(&id),
+                Err(_) => false,
+            }
+        }))
+    };
     match cfg.transport {
         DsrvTransport::Http1 => {
             // `serve_http1` is async; build is sync. We are inside a
@@ -494,6 +507,7 @@ fn spawn_origin(
                     connectome_dsrv::origin::OriginConfig {
                         bind: cfg.bind,
                         store_capacity: ORIGIN_CAPACITY,
+                        policy: policy_gate.clone(),
                     },
                 ))
             })
@@ -536,6 +550,7 @@ fn spawn_origin(
                     connectome_dsrv::origin::OriginConfig {
                         bind: cfg.bind,
                         store_capacity: ORIGIN_CAPACITY,
+                        policy: policy_gate.clone(),
                     },
                 ))
             })

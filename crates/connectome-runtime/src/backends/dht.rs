@@ -134,9 +134,12 @@ pub async fn dht_exchange(peer: &SessionHandle, request: &[u8]) -> Result<Vec<u8
 /// Serve one demuxed DHT body: verb dispatch into the discovery
 /// crate's pure `serve_*`. FIND_NODE candidates = routing table ∪
 /// cache ids (own id excluded) — the responder's routing knowledge.
-pub(crate) fn serve_dht_body(
+/// `admit` is the profile's policy gate (spec §3.3): a STORE for an
+/// id the policy refuses is dropped before the cache sees it.
+pub fn serve_dht_body(
     body: &[u8],
     cache: &mut connectome_discovery::cache::DiscoveryCache,
+    admit: &dyn Fn(&HashCite) -> bool,
     contacts: &[HashCite],
     now: u64,
 ) -> Vec<u8> {
@@ -146,6 +149,12 @@ pub(crate) fn serve_dht_body(
     let tag = connectome_discovery::dht::peek_verb_tag(body);
     match tag {
         Some(1) => {
+            // Policy gate before the verified insert: decode the
+            // record's id (the body is the TAG_STORE shape) and refuse
+            // early — serve_store would otherwise insert.
+            if decode_store_record(body).is_some_and(|a| !admit(&a.crypto_id)) {
+                return dht_err_reply("refused");
+            }
             let (resp, _ok) = dht::serve_store(body, cache, now);
             resp
         }
@@ -188,6 +197,23 @@ pub(crate) fn serve_dht_body(
 fn cache_ids(cache: &connectome_discovery::cache::DiscoveryCache) -> Vec<HashCite> {
     let ids: Vec<HashCite> = cache.all_owned().into_iter().map(|a| a.crypto_id).collect();
     dedup_cites(ids)
+}
+
+/// Decode the TAG_STORE body's record (shape-checked like serve_store
+/// reads it) — the policy gate decodes before it refuses, so a refused
+/// id never reaches the cache insert.
+fn decode_store_record(body: &[u8]) -> Option<Announce> {
+    let arr = dcbor::CBOR::try_from_data(body).ok()?.try_array().ok()?;
+    if arr.len() != 2 {
+        return None;
+    }
+    let bytes = arr[1].try_byte_string().ok()?;
+    Announce::decode(bytes.as_slice()).ok()
+}
+
+/// The err reply shape `serve_store` produces (same wire convention).
+fn dht_err_reply(reason: &str) -> Vec<u8> {
+    dcbor::CBOR::from(vec![dcbor::CBOR::from("err"), dcbor::CBOR::from(reason)]).to_cbor_data()
 }
 
 /// Distinct cites by wire encoding (HashCite is not Ord; the bytes
@@ -301,9 +327,10 @@ pub async fn serve_dht_stream(rt: Arc<ProfileRuntime>, mut tx: quinn::SendStream
     contacts.retain(|c| *c != rt.crypto_id());
     contacts = dedup_cites(contacts);
     let now = connectome_node::runtime::now_secs();
+    let admit = |id: &HashCite| rt.policy_allows(id);
     let resp = {
         let mut cache = rt.profile.cache.lock().expect("cache lock");
-        serve_dht_body(body, &mut cache, &contacts, now)
+        serve_dht_body(body, &mut cache, &admit, &contacts, now)
     };
     let _ = px_wire::write_frame(&mut tx, &resp).await;
 }
@@ -399,12 +426,17 @@ fn decode_ids(resp: &[u8]) -> Vec<HashCite> {
 /// Verify-before-store on the lookup side too (spec §8): the cache's
 /// insert gates check self-consistency and expiry, not the composite
 /// signature — a lying FIND_VALUE replier must not poison either the
-/// cache or the answer. Refuse and drop before any insert.
+/// cache or the answer. Refuse and drop before any insert. The policy
+/// gate rides the same loop (spec §3.3): a refused id's record lands
+/// nowhere even when it verifies.
 fn insert_records(rt: &ProfileRuntime, records: Vec<Announce>, found: &mut Vec<Announce>) {
     let now = connectome_node::runtime::now_secs();
     let mut cache = rt.profile.cache.lock().expect("cache lock");
     for a in records {
         if !a.verify() {
+            continue;
+        }
+        if !rt.policy_allows(&a.crypto_id) {
             continue;
         }
         if cache.insert(a.clone(), Source::Dht, now).is_ok() {

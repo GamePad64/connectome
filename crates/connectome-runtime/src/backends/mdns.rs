@@ -12,10 +12,31 @@
 //! its liveness unit — a dead multicast daemon is not a dead runtime.
 
 use connectome_discovery::Source;
+use connectome_discovery::announce::Announce;
 use connectome_discovery::mdns::MdnsDiscovery;
 use connectome_node::endpoint::ProfileRuntime;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
+
+/// The mDNS insert door (spec §3.3): one site the task's event loop
+/// and the policy-gate test both call. Skips the node's own id
+/// (self-announcement echo) and any record the admission policy
+/// refuses; otherwise inserts as unsigned `Source::Mdns`.
+pub fn insert_resolved(rt: &ProfileRuntime, a: Announce, now: u64) {
+    let id = rt.crypto_id();
+    if a.crypto_id == id {
+        return;
+    }
+    if !rt.policy_allows(&a.crypto_id) {
+        return;
+    }
+    let _ = rt
+        .profile
+        .cache
+        .lock()
+        .expect("cache lock")
+        .insert(a, Source::Mdns, now);
+}
 
 /// Run the mDNS backend. `port` is the QUIC listen port to announce;
 /// `mdns` is a pre-built daemon (`None` = degrade quietly).
@@ -81,17 +102,8 @@ pub async fn mdns_task(
                 match ev {
                     Some(ev) => {
                         if let Some(a) = MdnsDiscovery::record_from_event(&ev) {
-                            // Skip our own announcement.
-                            if a.crypto_id == id {
-                                continue;
-                            }
                             let now = connectome_node::runtime::now_secs();
-                            let _ = rt
-                                .profile
-                                .cache
-                                .lock()
-                                .expect("cache lock")
-                                .insert(a, Source::Mdns, now);
+                            insert_resolved(&rt, a, now);
                         }
                     }
                     None => break, // driver gone

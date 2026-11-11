@@ -290,16 +290,20 @@ async fn h3_origin_builds_and_stops() {
     runtime.stop().await;
 }
 
-// -- final-review I6: a set admission policy is a NAMED refusal at
-// build until the members-only wiring lands — never silently-open
-// admission (spec §8).
+// -- final-review I6 inverted (meshveil consumption design §3.3): a
+// set admission policy is now live law, not a named refusal — the
+// install must actually gate admission (a refused id's record lands
+// nowhere), never silently mean open admission.
 
 #[tokio::test]
-async fn set_policy_is_named_refusal_not_silent_open() {
+async fn set_policy_gates_admission() {
     let rt = Arc::new(
         ProfileRuntime::bind(Profile::create("t-pol", &tmpdir("pol")).unwrap(), 0).unwrap(),
     );
-    let err = Runtime::build(
+    // An empty static policy: admits nobody (not even self — the
+    // self-admission law is the policy's business, the gate only
+    // asks it).
+    let (runtime, handle) = Runtime::build(
         RuntimeConfig {
             mode: Mode::Embed,
             mdns: false,
@@ -312,10 +316,36 @@ async fn set_policy_is_named_refusal_not_silent_open() {
         },
         Arc::clone(&rt),
     )
-    .err()
-    .expect("policy refuses");
-    assert!(
-        matches!(err, connectome_runtime::runtime::BuildError::Malformed(ref m) if m.contains("policy")),
-        "names the seam: {err:?}"
-    );
+    .expect("policy installs at build");
+    // A foreign signed record refused at the Handle door.
+    let foreign_sk =
+        connectome_crypto::signature::CompositeSecretKey::from_parts(&[21; 32], &[22; 32]).unwrap();
+    let fid = connectome_crypto::cryptoid::crypto_id(&foreign_sk.public());
+    let mut a = connectome_discovery::announce::Announce {
+        crypto_id: fid.clone(),
+        cert_hash: fid.clone(),
+        addresses: vec!["127.0.0.1:45000".parse().unwrap()],
+        relays: vec![],
+        roles: connectome_discovery::roles::Roles::client(),
+        signed_at: connectome_node::runtime::now_secs(),
+        ttl_secs: 600,
+        sig: connectome_discovery::announce::empty_sig(),
+        pubkey: foreign_sk.public(),
+    };
+    a.sign(&foreign_sk);
+    let err = handle
+        .publish(&a)
+        .await
+        .expect_err("the empty policy refuses every id");
+    assert!(err.contains("policy"), "names the law: {err}");
+    let poisoned = rt
+        .profile
+        .cache
+        .lock()
+        .unwrap()
+        .lookup(&fid)
+        .iter()
+        .any(|x| x.crypto_id == fid);
+    assert!(!poisoned, "refused record lands nothing");
+    runtime.stop().await;
 }

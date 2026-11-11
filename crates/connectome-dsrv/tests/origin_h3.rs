@@ -20,8 +20,7 @@ mod harness {
     use h3_quinn::Connection as H3Conn;
     use http::{Request, Response};
     use quinn::{
-        ClientConfig, Endpoint, EndpointConfig, TransportConfig,
-        crypto::rustls::QuicClientConfig,
+        ClientConfig, Endpoint, EndpointConfig, TransportConfig, crypto::rustls::QuicClientConfig,
     };
     use rustls::{ClientConfig as RustlsClientConfig, client::danger::ServerCertVerifier};
     use std::{net::SocketAddr, sync::Arc, time::Duration};
@@ -106,7 +105,11 @@ mod harness {
         cfg.transport_config(Arc::new(transport));
         endpoint.set_default_client_config(cfg);
 
-        let conn = match endpoint.connect(server, "localhost").expect("connect").await {
+        let conn = match endpoint
+            .connect(server, "localhost")
+            .expect("connect")
+            .await
+        {
             Ok(c) => c,
             Err(_) => {
                 endpoint.close(0u32.into(), b"done");
@@ -114,8 +117,10 @@ mod harness {
             }
         };
 
-        let (mut driver, mut send_request) =
-            client::builder().build(H3Conn::new(conn)).await.expect("h3 build");
+        let (mut driver, mut send_request) = client::builder()
+            .build(H3Conn::new(conn))
+            .await
+            .expect("h3 build");
         tokio::spawn(async move {
             let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
         });
@@ -161,19 +166,20 @@ struct H3Origin {
 impl TableOrigin for H3Origin {
     async fn put(&mut self, key: &str, body: &[u8]) -> u16 {
         let _ = generate_keypair(&mut rng()); // keep parity with pass-0 entropy use
-        harness::h3_request(self.addr, "PUT", &format!("/v1/kv/{key}"), Some(body.to_vec()))
-            .await
-            .0
+        harness::h3_request(
+            self.addr,
+            "PUT",
+            &format!("/v1/kv/{key}"),
+            Some(body.to_vec()),
+        )
+        .await
+        .0
     }
 
     async fn get(&mut self, key: &str) -> Result<Vec<u8>, u16> {
         let (status, body) =
             harness::h3_request(self.addr, "GET", &format!("/v1/kv/{key}"), None).await;
-        if status == 200 {
-            Ok(body)
-        } else {
-            Err(status)
-        }
+        if status == 200 { Ok(body) } else { Err(status) }
     }
 }
 
@@ -183,6 +189,7 @@ async fn fresh_origin() -> (SocketAddr, connectome_dsrv::origin::OriginHandle) {
     let h = serve_h3(OriginConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         store_capacity: 64,
+        policy: None,
     })
     .await
     .expect("origin binds");
@@ -201,6 +208,7 @@ async fn bind_busy_is_named_error() {
     let first = serve_h3(OriginConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         store_capacity: 8,
+        policy: None,
     })
     .await
     .expect("first binds");
@@ -208,9 +216,13 @@ async fn bind_busy_is_named_error() {
     let second = serve_h3(OriginConfig {
         bind: busy,
         store_capacity: 8,
+        policy: None,
     })
     .await;
-    assert!(matches!(second, Err(connectome_dsrv::origin::OriginError::Bind(_))));
+    assert!(matches!(
+        second,
+        Err(connectome_dsrv::origin::OriginError::Bind(_))
+    ));
     first.stop();
 }
 
@@ -264,7 +276,8 @@ async fn cache_control_on_200_and_404() {
         pubkey: sk.public(),
     };
     a.sign(&sk);
-    let (status, _) = harness::h3_request(addr, "PUT", &format!("/v1/kv/{key}"), Some(a.encode())).await;
+    let (status, _) =
+        harness::h3_request(addr, "PUT", &format!("/v1/kv/{key}"), Some(a.encode())).await;
     assert_eq!(status, 200);
     let (status, body) = harness::h3_request(addr, "GET", &format!("/v1/kv/{key}"), None).await;
     assert_eq!(status, 200);

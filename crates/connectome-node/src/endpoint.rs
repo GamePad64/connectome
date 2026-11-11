@@ -3,10 +3,16 @@
 //! accept loop feeding both. PeerDown on connection close; failed dials
 //! demote the discovery source (strict — PeerDown never touches cache).
 //! Outbound dial lives in `crate::dial`.
+//!
+//! The profile carries the discovery admission policy (`policy`, spec
+//! §3.3 of the meshveil consumption design): `None` is open admission;
+//! `Some` gates every cache entry point — STORE, PX reply, dsrv PUT,
+//! IPC publish, mDNS alike. One helper (`policy_allows`), five doors.
 
 use crate::profile::Profile;
 use connectome_crypto::hashcite::HashCite;
 use connectome_discovery::Source;
+use connectome_discovery::policy::SubnetPolicy;
 use connectome_session::session::SessionHandle;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,6 +25,11 @@ pub struct ProfileRuntime {
     /// Shared with accept + dial (one UDP socket per profile, v1 trade).
     endpoint: quinn::Endpoint,
     sessions: Arc<Mutex<HashMap<Vec<u8>, SessionHandle>>>,
+    /// Cache admission policy (spec §3.3): `None` = open admission.
+    /// Installed by `Runtime::build` from `RuntimeConfig.policy` (or
+    /// directly via `set_policy`); every cache entry point checks it
+    /// through `policy_allows`.
+    policy: Arc<Mutex<Option<Arc<dyn SubnetPolicy>>>>,
 }
 
 impl ProfileRuntime {
@@ -37,7 +48,25 @@ impl ProfileRuntime {
             profile: Arc::new(profile),
             endpoint,
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            policy: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// Install or replace the cache admission policy. `None` reopens
+    /// admission. Called by `Runtime::build` and by hosts that rebuild
+    /// the policy on a new document version (meshveil's JournalPolicy).
+    pub fn set_policy(&self, policy: Option<Arc<dyn SubnetPolicy>>) {
+        *self.policy.lock().expect("policy lock") = policy;
+    }
+
+    /// The one admission law every cache entry point calls: `None`
+    /// policy is open admission; `Some` gates STORE, PX, dsrv, IPC
+    /// publish, and mDNS alike (meshveil consumption design §3.3).
+    pub fn policy_allows(&self, id: &HashCite) -> bool {
+        match self.policy.lock().expect("policy lock").as_ref() {
+            None => true,
+            Some(p) => p.admit(id),
+        }
     }
 
     /// Borrow the shared endpoint (dial / local_addr).

@@ -8,11 +8,33 @@ use std::net::SocketAddr;
 use std::sync::Mutex;
 use tokio::sync::watch;
 
+/// The admission gate: wire bytes of the record's crypto-id → admit
+/// (spec §3.3). Injected as bytes because this crate must not depend
+/// on connectome-node; the runtime's origin spawn converts the
+/// profile's policy into this closure.
+pub type AdmissionGate = std::sync::Arc<dyn Fn(&[u8; 34]) -> bool + Send + Sync>;
+
 /// Where and how an origin listens.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct OriginConfig {
     pub bind: SocketAddr,
     pub store_capacity: usize,
+    /// Cache admission gate (spec §3.3, meshveil consumption design):
+    /// wire bytes of the record's crypto-id → admit. `None` = open
+    /// admission. Injected as bytes because this crate must not depend
+    /// on connectome-node (the runtime's origin spawn converts the
+    /// profile's policy into this closure).
+    pub policy: Option<AdmissionGate>,
+}
+
+impl std::fmt::Debug for OriginConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OriginConfig")
+            .field("bind", &self.bind)
+            .field("store_capacity", &self.store_capacity)
+            .field("policy", &self.policy.as_ref().map(|_| "set"))
+            .finish()
+    }
 }
 
 /// A running origin. Dropping it does NOT stop it — call `stop`.
@@ -38,12 +60,16 @@ pub enum OriginError {
 /// One origin's shared state behind the accept loop.
 pub(crate) struct OriginState {
     pub store: Mutex<Store>,
+    /// Admission gate (`None` = open); consulted before `handle_put`
+    /// touches the store. Bytes: the record's crypto-id wire triple.
+    pub policy: Option<AdmissionGate>,
 }
 
 impl OriginState {
-    pub fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize, policy: Option<AdmissionGate>) -> Self {
         OriginState {
             store: Mutex::new(Store::new(capacity)),
+            policy,
         }
     }
 
@@ -79,15 +105,46 @@ pub(crate) fn route(
         return (404, None, None, Vec::new());
     };
     match method {
-        "PUT" => match state.store.lock().expect("store lock").handle_put(key, body, now) {
-            Ok(entry) => (
-                200,
-                Some("application/cbor"),
-                Some(entry.cache_control(now)),
-                Vec::new(),
-            ),
-            Err(r) => (r.status(), None, None, Vec::new()),
-        },
+        "PUT" => {
+            // Admission gate before the store (spec §3.3): decode the
+            // record enough to name its crypto-id; a refused id gets
+            // the key-mismatch refusal shape (403) and never lands.
+            if let Some(gate) = &state.policy {
+                // The path key IS the record's crypto-id hex (68 chars,
+                // checked by parse_key in handle_put; we pre-check the
+                // id the same way handle_put's KeyMismatch would).
+                let refused = connectome_crypto::cryptoid::from_hex(key)
+                    .ok()
+                    .map(|id| {
+                        let mut wire = [0u8; 34];
+                        let ok = id.encode(&mut wire).is_ok();
+                        ok && !gate(&wire)
+                    })
+                    .unwrap_or(false);
+                if refused {
+                    return (
+                        crate::contract::Refusal::Forged.status(),
+                        None,
+                        None,
+                        Vec::new(),
+                    );
+                }
+            }
+            match state
+                .store
+                .lock()
+                .expect("store lock")
+                .handle_put(key, body, now)
+            {
+                Ok(entry) => (
+                    200,
+                    Some("application/cbor"),
+                    Some(entry.cache_control(now)),
+                    Vec::new(),
+                ),
+                Err(r) => (r.status(), None, None, Vec::new()),
+            }
+        }
         "GET" => match state.store.lock().expect("store lock").handle_get(key, now) {
             Some(entry) => (
                 200,
@@ -117,9 +174,7 @@ mod h3_arm {
     use crate::contract;
     use crate::contract::Refusal;
     use bytes::{Buf, Bytes};
-    use quinn::{
-        Endpoint, ServerConfig as QuinnServerConfig, crypto::rustls::QuicServerConfig,
-    };
+    use quinn::{Endpoint, ServerConfig as QuinnServerConfig, crypto::rustls::QuicServerConfig};
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     use std::sync::{Arc, Once};
     use tokio::sync::watch;
@@ -138,7 +193,9 @@ mod h3_arm {
         });
     }
 
-    fn server_endpoint(bind: std::net::SocketAddr) -> Result<(Endpoint, std::net::SocketAddr), OriginError> {
+    fn server_endpoint(
+        bind: std::net::SocketAddr,
+    ) -> Result<(Endpoint, std::net::SocketAddr), OriginError> {
         provider_ready();
         // Ephemeral self-signed cert — an origin holds records, never
         // keys (spec §2); fronted deployments terminate TLS at the edge.
@@ -165,7 +222,7 @@ mod h3_arm {
     /// Serve dsrv over HTTP/3 until the stop word fires.
     pub async fn serve_h3(cfg: OriginConfig) -> Result<OriginHandle, OriginError> {
         let (endpoint, local_addr) = server_endpoint(cfg.bind)?;
-        let state = Arc::new(OriginState::new(cfg.store_capacity));
+        let state = Arc::new(OriginState::new(cfg.store_capacity, cfg.policy.clone()));
         let (stop_tx, mut stop_rx) = watch::channel(false);
 
         tokio::spawn(async move {
@@ -420,10 +477,8 @@ mod http1_arm {
         let listener = TcpListener::bind(cfg.bind)
             .await
             .map_err(OriginError::Bind)?;
-        let local_addr = listener
-            .local_addr()
-            .map_err(OriginError::Bind)?;
-        let state = Arc::new(OriginState::new(cfg.store_capacity));
+        let local_addr = listener.local_addr().map_err(OriginError::Bind)?;
+        let state = Arc::new(OriginState::new(cfg.store_capacity, cfg.policy.clone()));
         let (stop_tx, mut stop_rx) = watch::channel(false);
 
         tokio::spawn(async move {

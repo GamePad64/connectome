@@ -159,6 +159,11 @@ pub async fn px_exchange(
             if !a.verify() {
                 continue;
             }
+            // The admission policy gates the PX door like every other
+            // (spec §3.3): a refused id's record lands nowhere.
+            if !rt.policy_allows(&a.crypto_id) {
+                continue;
+            }
             if cache.insert(a, Source::Px, now).is_ok() {
                 inserted += 1;
             }
