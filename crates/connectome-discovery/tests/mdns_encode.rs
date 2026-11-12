@@ -76,3 +76,24 @@ fn local_announce_missing_cert_hash_is_zero_cite() {
     let a = mdns::local_announce(&id, vec![], None, 1_700_000_000);
     assert_eq!(a.cert_hash, HashCite::new_sha256(&[0u8; 32]));
 }
+
+#[test]
+fn registered_service_advertises_host_addresses() {
+    // Spec §4.1: "IP comes from the source address" — the A-records the
+    // resolver collects ARE the door. A registration that publishes no
+    // addresses (host_ip "" without addr-auto) yields Resolved events
+    // whose announce carries an empty address set: every consumer that
+    // needs a door (runtime tracker, meshveil merge_doors) gets nothing.
+    // The register() path therefore must enable addr-auto so the daemon
+    // fills interface addresses at register time and keeps them live as
+    // hosts' addresses change.
+    let (sk, _) = generate_keypair(&mut UnwrapErr(getrandom::SysRng));
+    let id = crypto_id(&sk.public());
+    let mut md = mdns::MdnsDiscovery::new().expect("daemon");
+    md.register(&id, 44000, None).expect("register");
+    let info = md.registered_service_info().expect("service published");
+    assert!(
+        info.is_addr_auto(),
+        "registration must advertise host addresses (addr-auto), not a name without A-records"
+    );
+}

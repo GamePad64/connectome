@@ -91,6 +91,10 @@ pub struct MdnsDiscovery {
     daemon: ServiceDaemon,
     /// Full service name we published, to stop it on drop of the sender.
     published: Option<String>,
+    /// The exact `ServiceInfo` handed to the daemon at register time —
+    /// the observable half of the registration contract (tests read
+    /// it; the daemon holds its own copy).
+    registered: Option<ServiceInfo>,
 }
 
 impl MdnsDiscovery {
@@ -99,11 +103,17 @@ impl MdnsDiscovery {
         Ok(Self {
             daemon,
             published: None,
+            registered: None,
         })
     }
 
     /// Announce our presence: instance = our crypto-ID, port, TXT carries
-    /// protocol version and optional cert-hash cite.
+    /// protocol version and optional cert-hash cite. Addr-auto is ON:
+    /// the spec's "IP comes from the source address" only works when the
+    /// A-records exist — a registration without addresses yields Resolved
+    /// events whose announces name no door (nothing to dial, merge_doors
+    /// starves). With addr-auto the daemon fills host interface
+    /// addresses at register time and tracks changes live.
     pub fn register(
         &mut self,
         id: &HashCite,
@@ -114,19 +124,25 @@ impl MdnsDiscovery {
         let full = format!("{name}.{SERVICE_TYPE}");
         let ch_owned = cert_hash.map(encode_cert_hash_txt);
         let props: Vec<(&str, &str)> = match ch_owned.as_deref() {
-            Some(ch) => vec![
-                (TXT_VERSION_KEY, TXT_VERSION_VAL),
-                (TXT_CERT_HASH_KEY, ch),
-            ],
+            Some(ch) => vec![(TXT_VERSION_KEY, TXT_VERSION_VAL), (TXT_CERT_HASH_KEY, ch)],
             None => vec![(TXT_VERSION_KEY, TXT_VERSION_VAL)],
         };
         let info = ServiceInfo::new(SERVICE_TYPE, &name, &full, "", port, &props[..])
-            .map_err(|_| crate::cache::CacheError::Malformed)?;
+            .map_err(|_| crate::cache::CacheError::Malformed)?
+            .enable_addr_auto();
         self.daemon
-            .register(info)
+            .register(info.clone())
             .map_err(|_| crate::cache::CacheError::Full)?;
         self.published = Some(full);
+        self.registered = Some(info);
         Ok(())
+    }
+
+    /// The `ServiceInfo` this backend registered (None before the first
+    /// successful `register`). Tests read the registration contract off
+    /// it — addr-auto, port, TXT — without touching multicast.
+    pub fn registered_service_info(&self) -> Option<&ServiceInfo> {
+        self.registered.as_ref()
     }
 
     /// Subscribe to browse events (call once; keep the receiver).
@@ -169,6 +185,7 @@ impl MdnsDiscovery {
             let _ = self.daemon.unregister(&full);
             std::thread::sleep(Duration::from_millis(10));
         }
+        self.registered = None;
     }
 }
 
