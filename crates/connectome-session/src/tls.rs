@@ -142,9 +142,32 @@ pub fn client_config_for_pin(
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
     tls.alpn_protocols = vec![ALPN.to_vec()];
-    ClientConfig::new(Arc::new(
+    let mut client = ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(tls).expect("client TLS 1.3 suites"),
-    ))
+    ));
+    // The same mesh transport law the unpinned dialer carries: a
+    // pinned session idles exactly like an unpinned one.
+    client.transport_config(mesh_transport_config());
+    client
+}
+
+/// The mesh's transport defaults, one law for both roles: a keep-alive
+/// PING every few seconds so an idle session never trips the QUIC
+/// idle timeout (quinn's default fires at ~30 s of silence — the mesh
+/// speaks only when packets flow, and a quiet tunnel must stay up),
+/// and a generous idle ceiling on top.
+///
+/// Sessions live as long as the document's membership: the dial loop
+/// seats one connection per peer and keeps it; without keep-alives
+/// every quiet half-minute tore the seat down and the churn started
+/// over.
+fn mesh_transport_config() -> Arc<quinn::TransportConfig> {
+    let mut transport = quinn::TransportConfig::default();
+    transport.keep_alive_interval(Some(std::time::Duration::from_secs(5)));
+    transport.max_idle_timeout(Some(
+        quinn::IdleTimeout::try_from(std::time::Duration::from_secs(60)).expect("valid timeout"),
+    ));
+    Arc::new(transport)
 }
 
 /// Client config without a pin (loopback/dev; mode (ii) carries auth).
@@ -155,9 +178,11 @@ pub fn alpn_client_config() -> quinn::ClientConfig {
         .with_custom_certificate_verifier(Arc::new(NoVerify))
         .with_no_client_auth();
     tls.alpn_protocols = vec![ALPN.to_vec()];
-    ClientConfig::new(Arc::new(
+    let mut client = ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(tls).expect("client TLS 1.3 suites"),
-    ))
+    ));
+    client.transport_config(mesh_transport_config());
+    client
 }
 
 /// Server config presenting `secret`'s composite certificate. Client auth
@@ -178,7 +203,12 @@ pub fn server_config_for(
         .with_single_cert(vec![cert], key_der)
         .expect("server cert");
     tls.alpn_protocols = vec![ALPN.to_vec()];
-    ServerConfig::with_crypto(Arc::new(
+    let mut server = ServerConfig::with_crypto(Arc::new(
         QuicServerConfig::try_from(tls).expect("server TLS 1.3 suites"),
-    ))
+    ));
+    // The accepted side of the same law: keep-alives flow from the
+    // client, but the idle ceiling holds both ways (either end's
+    // silence past it ends the session, named in the transport).
+    server.transport_config(mesh_transport_config());
+    server
 }
