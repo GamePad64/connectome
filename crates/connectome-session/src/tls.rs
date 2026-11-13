@@ -151,21 +151,28 @@ pub fn client_config_for_pin(
     client
 }
 
-/// The mesh's transport defaults, one law for both roles: a keep-alive
-/// PING every few seconds so an idle session never trips the QUIC
-/// idle timeout (quinn's default fires at ~30 s of silence — the mesh
-/// speaks only when packets flow, and a quiet tunnel must stay up),
-/// and a generous idle ceiling on top.
+/// The mesh's transport law, one sentence: **a seat must answer or
+/// die**. A keep-alive PING every [`MESH_KEEP_ALIVE`] holds a LIVE
+/// session up (quinn's default idle timeout fires at ~30 s of
+/// silence, and the mesh speaks only when packets flow); a DEAD
+/// peer's seat must tear within [`MESH_IDLE_TIMEOUT`] — the ceiling
+/// is tight, not generous, because every second a corpse occupies a
+/// seat, the peer's fresh dials are refused as redundant
+/// (`insert_if_absent` keeps the seated one) and their traffic is
+/// dropped. A daemon restart must re-converge inside a couple of
+/// keep-alive periods, not after a full minute.
 ///
-/// Sessions live as long as the document's membership: the dial loop
-/// seats one connection per peer and keeps it; without keep-alives
-/// every quiet half-minute tore the seat down and the churn started
-/// over.
+/// Sessions still live as long as the document's membership: the dial
+/// loop seats one connection per peer and keeps it — the ceiling only
+/// ends seats whose peer stopped answering.
+pub const MESH_KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(5);
+pub const MESH_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn mesh_transport_config() -> Arc<quinn::TransportConfig> {
     let mut transport = quinn::TransportConfig::default();
-    transport.keep_alive_interval(Some(std::time::Duration::from_secs(5)));
+    transport.keep_alive_interval(Some(MESH_KEEP_ALIVE));
     transport.max_idle_timeout(Some(
-        quinn::IdleTimeout::try_from(std::time::Duration::from_secs(60)).expect("valid timeout"),
+        quinn::IdleTimeout::try_from(MESH_IDLE_TIMEOUT).expect("valid timeout"),
     ));
     Arc::new(transport)
 }
@@ -211,4 +218,27 @@ pub fn server_config_for(
     // silence past it ends the session, named in the transport).
     server.transport_config(mesh_transport_config());
     server
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The mesh seat law, pinned where the numbers live: the keep-alive
+    /// holds a LIVE session, and the idle ceiling is tight enough that
+    /// a DEAD peer's seat tears within a couple of keep-alive periods
+    /// — not a full minute. A daemon restart leaves its old seat on the
+    /// peer for the whole ceiling otherwise, and every fresh dial in
+    /// that window is refused as redundant (the meshveil smoke's
+    /// ping 0/5 ran inside exactly that window).
+    #[test]
+    fn mesh_idle_ceiling_is_tight() {
+        assert_eq!(MESH_KEEP_ALIVE, std::time::Duration::from_secs(5));
+        assert!(MESH_IDLE_TIMEOUT <= std::time::Duration::from_secs(15));
+        // The ceiling rides on the keep-alive: silence longer than the
+        // ceiling means the peer is gone, not merely quiet. Two
+        // keep-alive periods must fit inside the ceiling, or a live
+        // session on a lossy link could trip it.
+        assert!(MESH_KEEP_ALIVE * 2 <= MESH_IDLE_TIMEOUT);
+    }
 }
