@@ -1,6 +1,11 @@
 # Connectome Plan 3/5 — connectome-discovery
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Status:** DONE — closed 2026-10-20.
+> **Landed:** main @ c1eefd9 plan 3 complete: discovery green under all gates.
+> Checkboxes below are historical (kept for audit); do not re-execute.
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Nodes find each other: the signed Announce record (dCBOR, cache-integrity), the `Discovery` trait, and four backends — mDNS (local link), peer exchange (over open sessions), discovery server (dsrv, optional), and DHT (Kademlia-lite, server-free global) — merged by one ranked cache. Plus the `SubnetPolicy` trait (open/static tiers; the PDS-journal tier plugs in above connectome).
 
@@ -49,8 +54,8 @@
   - `Announce::sign(&mut self, secret)` fills `sig` over `signing_preimage`; `Announce::verify(&self) -> bool`; `Announce::encode/decode` (dCBOR array, 9 elements, strict); `Announce::expired(&self, now) -> bool`.
   - `announce::is_self_consistent(&a) -> bool` — pubkey hashes to crypto_id (cheap first check).
 
-- [ ] **Step 1: failing tests** — roundtrip; unknown role bits rejected; wrong element count rejected; `is_self_consistent` false on mismatched key; expired() math; preimage stability (same announce → same preimage bytes twice).
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "discovery: Announce record, roles, signing preimage".
+- [x] **Step 1: failing tests** — roundtrip; unknown role bits rejected; wrong element count rejected; `is_self_consistent` false on mismatched key; expired() math; preimage stability (same announce → same preimage bytes twice).
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "discovery: Announce record, roles, signing preimage".
 
 ### Task 2: Golden vector + cache (merge, dedup, rank, expiry)
 
@@ -65,8 +70,8 @@
   - Cache rules: dedup by `(crypto_id, sig-hash)`; expired-at-insert rejected (`CacheError::Expired`); **Freshness**: signed announces rank above `Source::Mdns`-unverified ones; per-entry TTL = min(announce.ttl_secs, CACHE_MAX_TTL=3600); capacity 4096, evict oldest-expired-first.
   - `CacheError { Expired, Malformed, Full }`.
 
-- [ ] **Step 1: failing tests** — dedup on identical announce; **Review Focus 2** (expired at insert → Err); fresh-signed ranks above mdns-unverified; demote drops source; capacity eviction.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green + capture golden** (fixed-identity announce bytes → `tests/vectors/announce.hex`, golden test asserts byte-stability — **Review Focus 1**); **Step 5: commit** "discovery: ranked cache with expiry and golden announce vector".
+- [x] **Step 1: failing tests** — dedup on identical announce; **Review Focus 2** (expired at insert → Err); fresh-signed ranks above mdns-unverified; demote drops source; capacity eviction.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green + capture golden** (fixed-identity announce bytes → `tests/vectors/announce.hex`, golden test asserts byte-stability — **Review Focus 1**); **Step 5: commit** "discovery: ranked cache with expiry and golden announce vector".
 
 ### Task 3: mDNS backend (local link)
 
@@ -80,8 +85,8 @@
 - Produces: `mdns::MdnsDiscovery` implementing `Discovery` — `publish` announces `_connectome._udp.local.` with instance name = base32 (RFC 4648 no-pad) of the 34-byte wire triple (55 chars, spec §4.1), TXT = `v=1` + cert-hash hex; `lookup` polls the library's browse stream and decodes records into `Freshness::Unverified` announces (no signature on the wire — spec §4.1; IP from source).
 - Encoding helpers public for tests: `mdns::instance_name(&CryptoId) -> String`, `mdns::decode_instance(&str) -> Option<CryptoId>`.
 
-- [ ] **Step 1: failing tests** — instance name is 55 chars, roundtrips; **Review Focus 3**: decoded announces marked unverified; wrong-length instance names rejected.
-- [ ] **Step 2: red**; **Step 3: implement** (browse/publish wired to the mdns crate; a `poll()` method drains events into the cache — no background task in the library, the Node drives it, plan 5); **Step 4: green**; **Step 5: commit** "discovery: mDNS backend (local link, unverified freshness)".
+- [x] **Step 1: failing tests** — instance name is 55 chars, roundtrips; **Review Focus 3**: decoded announces marked unverified; wrong-length instance names rejected.
+- [x] **Step 2: red**; **Step 3: implement** (browse/publish wired to the mdns crate; a `poll()` method drains events into the cache — no background task in the library, the Node drives it, plan 5); **Step 4: green**; **Step 5: commit** "discovery: mDNS backend (local link, unverified freshness)".
 
 ### Task 4: Peer exchange + SubnetPolicy
 
@@ -96,8 +101,8 @@
   - `px::respond(request_bytes, cache: &DiscoveryCache, my_view: usize) -> Vec<u8>` — pure function serving side.
   - `policy::OpenPolicy` / `policy::StaticPolicy(Vec<CryptoId>)` implementing `SubnetPolicy { fn admit(&self, id: &CryptoId) -> bool; fn tier(&self) -> &'static str }` — `"open"` / `"static"`; the PDS-journal tier is a doc-comment note pointing above connectome.
 
-- [ ] **Step 1: failing tests** — request encodes/decodes; respond serves fresh announces from a seeded cache, skips expired, caps at `want`; StaticPolicy admits only listed IDs; OpenPolicy admits all.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "discovery: peer exchange + SubnetPolicy tiers".
+- [x] **Step 1: failing tests** — request encodes/decodes; respond serves fresh announces from a seeded cache, skips expired, caps at `want`; StaticPolicy admits only listed IDs; OpenPolicy admits all.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "discovery: peer exchange + SubnetPolicy tiers".
 
 ### Task 5: DHT (Kademlia-lite) + dsrv
 
@@ -113,8 +118,8 @@
   - `dsrv::DsrvServer { new(cache) ; handle_request(bytes) -> Vec<u8> }` — pure request/response: `PUT(announce)` / `GET(id)`; signature + TTL checks; rate-limit hook is a plan-5 config, documented.
   - Both reuse the session frame IO pattern.
 
-- [ ] **Step 1: failing tests** — route_toward orders by XOR distance (property test); DHT loopback: 3 nodes, A stores, C finds via B (signature verified); forged announce rejected at STORE; dsrv PUT/GET roundtrip, expired rejected.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "discovery: DHT Kademlia-lite + dsrv".
+- [x] **Step 1: failing tests** — route_toward orders by XOR distance (property test); DHT loopback: 3 nodes, A stores, C finds via B (signature verified); forged announce rejected at STORE; dsrv PUT/GET roundtrip, expired rejected.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "discovery: DHT Kademlia-lite + dsrv".
 
 ### Task 6: Facade + gates + README
 
@@ -125,9 +130,9 @@
 **Interfaces:**
 - Produces: `discovery::Facade { sources: Vec<Box<dyn Discovery>>, cache: DiscoveryCache }` — `publish` fans out to all sources; `lookup` merges per-source results through the cache's ranking. This is what plan 5's Node holds.
 
-- [ ] **Step 1:** workspace gates — `cargo test` (~70 expected), leaf no_std gates, clippy -D warnings, fmt.
-- [ ] **Step 2:** facade unit test: two fake sources (in-test structs), merged ranking.
-- [ ] **Step 3:** README row; **Step 4:** commit "plan 3 complete: discovery green under all gates".
+- [x] **Step 1:** workspace gates — `cargo test` (~70 expected), leaf no_std gates, clippy -D warnings, fmt.
+- [x] **Step 2:** facade unit test: two fake sources (in-test structs), merged ranking.
+- [x] **Step 3:** README row; **Step 4:** commit "plan 3 complete: discovery green under all gates".
 
 ## Out of this plan
 

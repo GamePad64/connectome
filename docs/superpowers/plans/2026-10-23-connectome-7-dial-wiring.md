@@ -6,7 +6,7 @@
 > `dial_via` into `ProfileRuntime::dial` (RelayedPipe stays separate from QUIC
 > session table — ruling A).
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Close the remaining v1 *runtime* gap: a node can **dial** a peer by crypto-ID end-to-end (spec §4.3), wire PX over live sessions, run the relay control path inside the daemon when the profile has the relay role, and expose `dial` / `announce` over IPC. Library pieces (session::connect, punch, control, bridge, e2e, secure, cache demote) already exist — this plan **composes** them.
 

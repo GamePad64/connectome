@@ -59,7 +59,10 @@ impl Entry {
 
     /// The 200's `Cache-Control` value: `max-age=min(remaining, 300)`.
     pub fn cache_control(&self, now: u64) -> String {
-        format!("max-age={}", self.remaining_ttl(now).min(CACHE_CONTROL_CAP_SECS))
+        format!(
+            "max-age={}",
+            self.remaining_ttl(now).min(CACHE_CONTROL_CAP_SECS)
+        )
     }
 }
 
@@ -104,7 +107,11 @@ pub struct Store {
 
 /// A well-formed store key: exactly 68 lowercase hex chars.
 fn parse_key(path_key: &str) -> Option<Vec<u8>> {
-    if path_key.len() != 68 || !path_key.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+    if path_key.len() != 68
+        || !path_key
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
         return None;
     }
     Some(path_key.as_bytes().to_vec())

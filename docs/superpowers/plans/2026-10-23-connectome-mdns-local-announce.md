@@ -1,5 +1,10 @@
 # mDNS local-plane announce → cache
 
+
+> **Status:** DONE — closed 2026-10-23.
+> **Landed:** main @ 07fc373 discovery: mDNS local-plane announce → profile cache (Option A).
+> Checkboxes below are historical (kept for audit); do not re-execute.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans.
 
 **Goal:** Drain mDNS Resolved events into profile discovery caches as unsigned `Source::Mdns` announces (spec §4.1: no signature on the wire); TXT may carry cert-hash (`ch=`).
@@ -24,15 +29,15 @@
 
 **Files:** `cache.rs`, `mdns.rs`, tests `cache.rs`, `mdns_encode.rs`
 
-- [ ] Tests: `mdns_unsigned_inserts_without_pubkey`; `local_announce_shape`; `txt_cert_hash_roundtrip` (unit on encode/decode helpers)
-- [ ] Implement skip self-consistent for unsigned+Mdns; `local_announce`; TXT helpers
-- [ ] Green + commit
+- [x] Tests: `mdns_unsigned_inserts_without_pubkey`; `local_announce_shape`; `txt_cert_hash_roundtrip` (unit on encode/decode helpers)
+- [x] Implement skip self-consistent for unsigned+Mdns; `local_announce`; TXT helpers
+- [x] Green + commit
 
 ### Task 2: record_from_event + daemon wire
 
 **Files:** `mdns.rs`, `connectomed/src/main.rs`
 
-- [ ] `record_from_event` → `Option<Announce>` (id, addrs, ch from TXT, empty sig, placeholder pk, ttl 120)
-- [ ] `register(id, port, cert_hash: Option<&HashCite>)`
-- [ ] Daemon: register default profile; insert into `rt.profile.cache` as Source::Mdns
-- [ ] Green workspace + commit
+- [x] `record_from_event` → `Option<Announce>` (id, addrs, ch from TXT, empty sig, placeholder pk, ttl 120)
+- [x] `register(id, port, cert_hash: Option<&HashCite>)`
+- [x] Daemon: register default profile; insert into `rt.profile.cache` as Source::Mdns
+- [x] Green workspace + commit

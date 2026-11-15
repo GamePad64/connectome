@@ -115,12 +115,7 @@ impl DsrvClient {
     /// past its own expiry — a dead record never leaves the node
     /// (verify-before-store, spec §8). Path is derived from the
     /// record: `put` always aims at the record's own key.
-    pub async fn put(
-        &self,
-        base: &str,
-        a: &Announce,
-        now: u64,
-    ) -> Result<PutAck, ClientError> {
+    pub async fn put(&self, base: &str, a: &Announce, now: u64) -> Result<PutAck, ClientError> {
         if a.expired(now) {
             return Err(ClientError::Refused(Refusal::Expired));
         }
@@ -199,10 +194,7 @@ mod tests {
 
     #[test]
     fn normalize_rejects_empty_and_short() {
-        assert!(matches!(
-            normalize_base(""),
-            Err(ClientError::BadBase(_))
-        ));
+        assert!(matches!(normalize_base(""), Err(ClientError::BadBase(_))));
         assert!(matches!(
             normalize_base("http://"),
             Err(ClientError::BadBase(_))

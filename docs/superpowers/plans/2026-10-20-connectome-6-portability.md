@@ -1,6 +1,11 @@
 # Connectome Plan 6 — portability (connectomed across 5 OS families)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Status:** DONE (host-verified; cross-compile toolchains post-v1 CI) — closed 2026-10-20.
+> **Landed:** main @ a3961e5. Seed tiers, IPC UDS+named-pipe slot, platforms.md. Windows ACL generate stays BestEffort until packaging task.
+> Checkboxes below are historical (kept for audit); do not re-execute.
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** connectomed runs on Windows 10 x32/amd64, Windows 11 amd64/arm64, macOS amd64/arm64, iOS arm64, Linux i386/amd64/arm32/arm64/riscv-rva23/mips32 (incl. MikroTik containers, OpenWRT), Synology DSM, Android arm64-v8a, and HarmonyOS/Аврора (survey-graded).
 
@@ -30,8 +35,8 @@
 - load: unix 0600 check as today; windows: read ACL owner-only-ness (best-effort: if query fails → BestEffort warn, proceed); other targets: no check (tier by FS).
 - Config override (spec §6.2 trade): `connectomed` config gains `allow_unprotected_seed = true` for FAT/exFAT NAS volumes (Synology) — documented; default false.
 
-- [ ] **Step 1: failing tests** — unix: 0600 loads, 0644 Denied (existing test migrated); tiers reported; BestEffort path unit-testable via injected FS-error hook.
-- [ ] **Step 2: red**; **Step 3: implement** (cfg-gated: unix / windows / fallback); **Step 4: green on host**; **Step 5: commit** "crypto: seed protection tiers (unix perms / win ACL / best-effort)".
+- [x] **Step 1: failing tests** — unix: 0600 loads, 0644 Denied (existing test migrated); tiers reported; BestEffort path unit-testable via injected FS-error hook.
+- [x] **Step 2: red**; **Step 3: implement** (cfg-gated: unix / windows / fallback); **Step 4: green on host**; **Step 5: commit** "crypto: seed protection tiers (unix perms / win ACL / best-effort)".
 
 ### Task 2: IPC abstraction (UDS + named pipe)
 
@@ -44,8 +49,8 @@
 - Windows ACL on the pipe: current-user-only DACL via the same `windows` crate (mirror of the seed tier).
 - Path default per-OS: `%PROGRAMDATA%\connectome\connectomed.sock` (pipe name `\\.\pipe\connectomed`) vs `~/.config/connectome/connectomed.sock`.
 
-- [ ] **Step 1: failing tests** — UDS path on linux keeps passing; pipe test compiles on windows target (`cargo check --target x86_64-pc-windows-msvc` — host CI may not run it); framing identical.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green (linux) + windows target check green**; **Step 5: commit** "connectomed: IPC abstraction (UDS + Windows named pipe)".
+- [x] **Step 1: failing tests** — UDS path on linux keeps passing; pipe test compiles on windows target (`cargo check --target x86_64-pc-windows-msvc` — host CI may not run it); framing identical.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green (linux) + windows target check green**; **Step 5: commit** "connectomed: IPC abstraction (UDS + Windows named pipe)".
 
 ### Task 3: Platform config dirs + target matrix in CI config file
 
@@ -65,17 +70,17 @@
   - HarmonyOS / Аврора: survey section — both are POSIX-ish (HarmonyOS NDH/linux kernel w/ musl-like, Аврора = SailfishOS descendant, gcc/musl): expected viable via custom targets/musl; graded "survey: untested, viable" — no promises in v1.
 - Workflow file: build matrix over the linux/windows/macos triples (release, `cargo build --release`), android+ios lib jobs.
 
-- [ ] **Step 1: failing test** — config_dir respects `APPDATA` on windows (unit-testable on linux by injecting env var into a helper that takes an env map).
-- [ ] **Step 2: red**; **Step 3: implement** + write platforms.md + workflow; **Step 4: green**; **Step 5: commit** "node/daemon: per-OS config dirs + platform matrix docs + CI scaffold".
+- [x] **Step 1: failing test** — config_dir respects `APPDATA` on windows (unit-testable on linux by injecting env var into a helper that takes an env map).
+- [x] **Step 2: red**; **Step 3: implement** + write platforms.md + workflow; **Step 4: green**; **Step 5: commit** "node/daemon: per-OS config dirs + platform matrix docs + CI scaffold".
 
 ### Task 4: Whole-matrix compile check + spec amendment
 
 **Files:** modify spec §6.2 (IPC + seed tiers amendment), README (platform support table)
 **Test:** full suite + `cargo check` across installed targets
 
-- [ ] **Step 1:** `cargo check --target` for every target installed on this host (host + any added via rustup in Task 3); record results in platforms.md ("verified compile" vs "documented only").
-- [ ] **Step 2:** spec amendment: §6.2 IPC = UDS or named pipe; seed protection = tiered model; Announce 9-field note already in.
-- [ ] **Step 3:** README platform table; **Step 4:** commit "plan 6 complete: portability — compile matrix, tiers, IPC abstraction".
+- [x] **Step 1:** `cargo check --target` for every target installed on this host (host + any added via rustup in Task 3); record results in platforms.md ("verified compile" vs "documented only").
+- [x] **Step 2:** spec amendment: §6.2 IPC = UDS or named pipe; seed protection = tiered model; Announce 9-field note already in.
+- [x] **Step 3:** README platform table; **Step 4:** commit "plan 6 complete: portability — compile matrix, tiers, IPC abstraction".
 
 ## Out of this plan (recorded)
 

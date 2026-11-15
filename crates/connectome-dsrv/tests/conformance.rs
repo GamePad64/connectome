@@ -8,7 +8,9 @@ use connectome_crypto::signature::generate_keypair;
 use connectome_discovery::announce;
 use connectome_discovery::roles::Roles;
 use connectome_dsrv::conformance::{TableOrigin, fixtures, run_table};
-use connectome_dsrv::contract::{self, Entry, Refusal, Store, negative_cache_control, well_known_body};
+use connectome_dsrv::contract::{
+    self, Entry, Refusal, Store, negative_cache_control, well_known_body,
+};
 use dcbor::CBOR;
 use rand_core::UnwrapErr;
 
@@ -144,7 +146,10 @@ fn pin_stale_not_overwritten() {
         store.handle_put(&key, &old.encode(), contract::T0),
         Err(Refusal::Stale)
     ));
-    assert_eq!(store.handle_get(&key, contract::T0).unwrap().bytes, new.encode());
+    assert_eq!(
+        store.handle_get(&key, contract::T0).unwrap().bytes,
+        new.encode()
+    );
 }
 
 #[test]
@@ -155,9 +160,7 @@ fn replay_is_noop_identical_state() {
     let key = to_hex(&a.crypto_id);
     let mut store = Store::new(64);
     let e1 = store.handle_put(&key, &a.encode(), contract::T0).unwrap();
-    let e2 = store
-        .handle_put(&key, &a.encode(), contract::T0)
-        .unwrap();
+    let e2 = store.handle_put(&key, &a.encode(), contract::T0).unwrap();
     assert_eq!(e1.bytes, e2.bytes);
     assert_eq!(store.len(), 1);
 }

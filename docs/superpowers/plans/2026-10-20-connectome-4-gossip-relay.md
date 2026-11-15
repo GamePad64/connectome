@@ -1,6 +1,11 @@
 # Connectome Plan 4/5 — connectome-gossip + connectome-relay
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Status:** DONE — closed 2026-10-20.
+> **Landed:** main @ 246e801 plan 4 complete: gossip + relay green under all gates. Follow-up 711269a closed AEAD over the relayed pipe. `relayed.rs` remains a stub — the integration path is in tests + plan 7.
+> Checkboxes below are historical (kept for audit); do not re-execute.
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** The push plane and the forwarding plane: gossip topics (signed events, dedup, global/subnet scopes, epidemic relay) over plan-2 sessions; and the relay — bridge for sessions that cannot punch (RelayConnect control protocol, stream splicing, datagram wrap, RelayPolicy) with the in-band E2E handshake making relayed sessions end-to-end encrypted.
 
@@ -52,8 +57,8 @@
   - `dedup::SeenIds::new(cap) -> insert(id) -> bool` (true = first sight).
   - Schema pin (**Review Focus 5**): `event::decode` on an announce-shaped 9-element record → Err.
 
-- [ ] **Step 1: failing tests** — topic determinism; event roundtrip + verify + tamper; dedup first/second sight; announce-shaped input rejected; proptest: encode/decode roundtrip over random payloads.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green + golden event vector**; **Step 5: commit** "gossip: topics, signed events, seen-ids dedup".
+- [x] **Step 1: failing tests** — topic determinism; event roundtrip + verify + tamper; dedup first/second sight; announce-shaped input rejected; proptest: encode/decode roundtrip over random payloads.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green + golden event vector**; **Step 5: commit** "gossip: topics, signed events, seen-ids dedup".
 
 ### Task 2: GossipHandle — subscribe, publish, epidemic relay
 
@@ -69,8 +74,8 @@
   - `poll_incoming(&mut self)` — drains readable peer streams: parse events, dedup, deliver, relay-on (N-1 new peers), epidemic spread.
   - Frame tag: `GOSSIP_EVENT = 0x01` first byte of the frame payload (registry in gossip crate; plan 5 adds more).
 
-- [ ] **Step 1: failing tests** — two nodes over tokio duplex pipes: publish on A arrives on B once (dedup under double-delivery — **Review Focus 1**: feed the same event via two sessions, receiver gets one copy); relay-on does not echo back to the source.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "gossip: GossipHandle with epidemic fanout and dedup".
+- [x] **Step 1: failing tests** — two nodes over tokio duplex pipes: publish on A arrives on B once (dedup under double-delivery — **Review Focus 1**: feed the same event via two sessions, receiver gets one copy); relay-on does not echo back to the source.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "gossip: GossipHandle with epidemic fanout and dedup".
 
 ### Task 3: Relay control protocol + RelayPolicy
 
@@ -87,8 +92,8 @@
   - `RelayError::Denied(reason)` (POLICY class, spec §9), `Timeout`, `Protocol`.
   - `policy::{OpenRelay {max_bridges, bytes_per_sec}, AllowlistRelay {allowed: Vec<HashCite>, ..}}` implementing `RelayPolicy { fn admit(&self, from, to) -> Admit; fn budget(&self, from) -> RateBudget }`; `Admit::{Yes, No(reason)}`; `RateBudget { bytes_per_sec: u32, burst: u32 }`.
 
-- [ ] **Step 1: failing tests** — encode/decode of all four control messages; policy admit matrices (open yes / allowlist member+stranger); denied carries reason.
-- [ ] **Step 2: red**; **Step 3: implement** (pure encode/decode + policy first); **Step 4: green**; **Step 5: commit** "relay: control protocol messages + RelayPolicy".
+- [x] **Step 1: failing tests** — encode/decode of all four control messages; policy admit matrices (open yes / allowlist member+stranger); denied carries reason.
+- [x] **Step 2: red**; **Step 3: implement** (pure encode/decode + policy first); **Step 4: green**; **Step 5: commit** "relay: control protocol messages + RelayPolicy".
 
 ### Task 4: Bridges — splice + datagram routing
 
@@ -103,8 +108,8 @@
   - `splice(a_io, b_io)` — `tokio::io::copy_bidirectional` over the two accepted streams (one task per bridge; drop = teardown).
   - `datagrams::route(buf: &[u8], table) -> Route` — parse RelayDatagram header (from connectome_frame), look up session_id, forward payload; unknown id ⇒ drop+count (metric hook).
 
-- [ ] **Step 1: failing tests** — spliced pipe carries bytes end-to-end through a fake relay (loopback sessions A↔R↔B); datagram routing: two bridges, payloads land on the right one; unknown session_id counted.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "relay: bridges (splice + datagram routing by session_id)".
+- [x] **Step 1: failing tests** — spliced pipe carries bytes end-to-end through a fake relay (loopback sessions A↔R↔B); datagram routing: two bridges, payloads land on the right one; unknown session_id counted.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "relay: bridges (splice + datagram routing by session_id)".
 
 ### Task 5: Relayed session end-to-end (dialer path + E2E over splice)
 
@@ -116,15 +121,15 @@
 - Consumes: Task 3–4; session crate (connect, e2e, initiate_bind_on).
 - Produces: `relayed::connect_via_relay(client_endpoint, peer_id, relay_candidates, secret, peer_mlkem: Option<...>) -> Result<RelayedSession>` — full path: dial relay (mode i+ii), RelayConnect, B accepts (B dials the same relay; relay bridges), **both sides run e2e over the spliced pipe** (dialer initiates), keys verified (**Review Focus 4**: e2e failure ⇒ pipe torn down before any payload), returns `RelayedSession { keys, io }`.
 
-- [ ] **Step 1: failing test** — loopback three-party: A↔R↔B relayed session, e2e keys derived equal, 64 KiB carried; tamper path: a MITM relay corrupting spliced bytes ⇒ e2e finish fails ⇒ pipe drops (payload never delivered).
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "relay: relayed session with in-band E2E (keys verified before payload)".
+- [x] **Step 1: failing test** — loopback three-party: A↔R↔B relayed session, e2e keys derived equal, 64 KiB carried; tamper path: a MITM relay corrupting spliced bytes ⇒ e2e finish fails ⇒ pipe drops (payload never delivered).
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "relay: relayed session with in-band E2E (keys verified before payload)".
 
 ### Task 6: Gates + README
 
 **Files:** README rows; full suite.
 
-- [ ] **Step 1:** workspace gates — `cargo test` (~95 expected), no_std leaf gates, clippy, fmt.
-- [ ] **Step 2:** README rows for gossip+relay; **Step 3:** commit "plan 4 complete: gossip + relay green under all gates".
+- [x] **Step 1:** workspace gates — `cargo test` (~95 expected), no_std leaf gates, clippy, fmt.
+- [x] **Step 2:** README rows for gossip+relay; **Step 3:** commit "plan 4 complete: gossip + relay green under all gates".
 
 ## Out of this plan
 

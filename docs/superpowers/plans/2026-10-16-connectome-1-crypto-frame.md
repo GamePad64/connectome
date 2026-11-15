@@ -1,6 +1,11 @@
 # Connectome Plan 1/5 — Workspace + connectome-crypto + connectome-frame
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Status:** DONE — closed 2026-10-18.
+> **Landed:** main @ plan-1 complete commit (crypto+frame green).
+> Checkboxes below are historical (kept for audit); do not re-execute.
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Standing Rust workspace with the two no_std leaf crates — `connectome-crypto` (algorithm citations, HashCite, composite signatures, crypto-ID, seed file) and `connectome-frame` (version/ALPN constants, hot-path frame header, relay datagram wrapper, wire error codes) — fully tested, with golden vectors.
 
@@ -48,7 +53,7 @@ Input classes the spec implies but casual tests miss, most likely to bite first:
 - Consumes: nothing (bottom layer).
 - Produces: workspace that `cargo test` runs; crate `connectome-crypto` with `#![no_std]` + `alloc`/`std` features that compiles standalone.
 
-- [ ] **Step 1: Write workspace manifest**
+- [x] **Step 1: Write workspace manifest**
 
 `Cargo.toml`:
 
@@ -89,7 +94,7 @@ opt-level = 3
 style_edition = "2024"
 ```
 
-- [ ] **Step 2: Write crate manifest and lib skeleton**
+- [x] **Step 2: Write crate manifest and lib skeleton**
 
 `crates/connectome-crypto/Cargo.toml`:
 
@@ -144,7 +149,7 @@ pub mod registry;
 //! Algorithm citations: (registry tag, value within that registry).
 ```
 
-- [ ] **Step 3: Write the failing skeleton test**
+- [x] **Step 3: Write the failing skeleton test**
 
 `crates/connectome-crypto/tests/skeleton.rs`:
 
@@ -159,17 +164,17 @@ fn version_constants_exist() {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `cargo test -p connectome-crypto`
 Expected: PASS (the test is a compile gate; the deliverable is a green workspace).
 
-- [ ] **Step 5: Verify the no_std shape**
+- [x] **Step 5: Verify the no_std shape**
 
 Run: `cargo build -p connectome-crypto --no-default-features`
 Expected: compiles with no `std` symbols. If `getrandom`/`rand_core` pull std, fix feature flags before proceeding — this is the moment it is cheap.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Cargo.toml rustfmt.toml .gitignore crates/
@@ -196,7 +201,7 @@ git commit -m "workspace scaffold + connectome-crypto no_std skeleton"
   - Wire form: registry byte ‖ zigzag-LEB128(int) ‖ digest. SHA-256 cite = 34 bytes, SHA-512 = 66.
   - Profile decode table (spec §7.2: unknown = error): `(-16, 32)` and `(-44, 64)` only. Encoders accept only these two algs.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 `crates/connectome-crypto/tests/citations.rs`:
 
@@ -284,12 +289,12 @@ proptest! {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `cargo test -p connectome-crypto --test citations`
 Expected: FAIL — `hashcite` module does not exist.
 
-- [ ] **Step 3: Implement `registry.rs`**
+- [x] **Step 3: Implement `registry.rs`**
 
 ```rust
 //! Algorithm citations: (registry tag, value within that registry).
@@ -409,7 +414,7 @@ pub(crate) fn get_leb128(buf: &[u8], pos: &mut usize) -> Result<u64, CodecError>
 
 Add to `lib.rs`: `pub mod hashcite;`
 
-- [ ] **Step 4: Implement `hashcite.rs`**
+- [x] **Step 4: Implement `hashcite.rs`**
 
 ```rust
 //! A hash value that names its algorithm: `(registry, alg, digest)`.
@@ -500,12 +505,12 @@ impl HashCite {
 
 Wait — the two constructor helpers hardcode `CoseAlg`; `decode` re-pinning the registry afterwards is wrong if a future profile cites SHA-256 via another registry, but in v1 both profile hashes are COSE-cited, and `UnknownAlgorithm` fires before this line for anything else. Simplify instead: check `(registry as u8, v)` matches `CoseAlg` in the table — i.e. require `registry == RegistryTag::CoseAlg` in `decode`, error `UnknownAlgorithm(registry_byte, v)` otherwise, and drop the `cite.alg.registry = registry` line. The test `unknown_hash_algorithm_is_hard_error` feeds registry `0x01` (CoseAlg) with a non-profile value, so it still passes. Implement it that way.
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [x] **Step 5: Run tests to verify they pass**
 
 Run: `cargo test -p connectome-crypto`
 Expected: all PASS, including the truncation loop and both proptests.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add crates/connectome-crypto/
@@ -537,7 +542,7 @@ git commit -m "crypto: algorithm citations and HashCite with profile-strict deco
   - `pub(crate) fn ed_seed(&self) -> [u8; 32]` — Ed25519 seed for seed-file writing (consumed by Task 5; `pub(crate)` so the file format stays the only public surface).
   - Wire: `u8 count ‖ per entry: registry byte ‖ zigzag(int) ‖ u16 len BE ‖ sig bytes`. Decode accepts only `{-19, -49}`, count ≤ 4, sig len ≤ 4096.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 `crates/connectome-crypto/tests/signatures.rs`:
 
@@ -634,12 +639,12 @@ proptest! {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `cargo test -p connectome-crypto --test signatures`
 Expected: FAIL — `signature` module missing. (Also fails on the missing vector file; that is Step 6's output — acceptable at this stage, the module-missing error comes first.)
 
-- [ ] **Step 3: Implement `signature.rs`**
+- [x] **Step 3: Implement `signature.rs`**
 
 Core structure (full file in plan; uses Task 2's `registry` internals — make `zigzag`, `put_leb128`, `get_leb128`, `unzigzag` `pub(crate)` as already declared):
 
@@ -861,12 +866,12 @@ Also append the two Task-5-consumed constructors to the same `impl`:
 
 (The `ed_seed` accessor is in the `impl` block above; Task 5 consumes both. If the `Generate` trait import shape differs, adapt — the 32-byte seed contract holds.)
 
-- [ ] **Step 4: Run tests, fix compile, verify pass**
+- [x] **Step 4: Run tests, fix compile, verify pass**
 
 Run: `cargo test -p connectome-crypto --test signatures --test signatures_proptests`
 Expected: FAIL first on missing `tests/vectors/mldsa_sk.bin` — that is the capture step:
 
-- [ ] **Step 5: Capture the ML-DSA regression key + vector**
+- [x] **Step 5: Capture the ML-DSA regression key + vector**
 
 Create `crates/connectome-crypto/examples/capture_vector.rs`:
 
@@ -908,7 +913,7 @@ cargo run -p connectome-crypto --example capture_vector
 
 Paste the printed four lines into `crates/connectome-crypto/tests/vectors/composite-regression.md` (labelled "regression vector, captured 2026-10-16; not an official ML-DSA test vector — regenerate deliberately when algorithms change"), commit `mldsa_sk.bin` with it.
 
-- [ ] **Step 6: Add the golden-vector test using the captured data**
+- [x] **Step 6: Add the golden-vector test using the captured data**
 
 Append to `tests/signatures.rs`:
 
@@ -931,12 +936,12 @@ fn golden_vector_stability() {
 
 (Capture example also writes `ed_pk_hex.txt` and `sig_list_hex.txt`; adjust it to do so — two more `std::fs::write` lines, shown above conceptually; the implementer writes the exact three files.)
 
-- [ ] **Step 7: Run all tests to verify pass**
+- [x] **Step 7: Run all tests to verify pass**
 
 Run: `cargo test -p connectome-crypto`
 Expected: all PASS (roundtrip, both-halves, wrong-message, decode rejections, proptest, golden).
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add crates/connectome-crypto/
@@ -962,7 +967,7 @@ git commit -m "crypto: composite Ed25519+ML-DSA-65 signatures, profile-strict Si
   - `#[cfg(feature = "alloc")] pub fn to_base32_mdns(id: &HashCite) -> String` — RFC 4648 no-pad base32 of the same 34 bytes (55 chars, §4.1).
   - `pub fn from_base32_mdns(s: &str) -> Result<HashCite, CodecError>`.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 `crates/connectome-crypto/tests/cryptoid.rs`:
 
@@ -1022,12 +1027,12 @@ fn base32_mdns_is_55_chars_and_roundtrips() {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `cargo test -p connectome-crypto --test cryptoid`
 Expected: FAIL — `cryptoid` module missing.
 
-- [ ] **Step 3: Implement `cryptoid.rs`**
+- [x] **Step 3: Implement `cryptoid.rs`**
 
 ```rust
 //! The crypto-ID: SHA-256 over the domain-separated composite public key.
@@ -1082,12 +1087,12 @@ pub fn from_base32_mdns(s: &str) -> Result<HashCite, CodecError> {
 
 Note: `to_hex`/`to_base32_mdns` need `alloc` — gate them (and `from_hex`/`from_base32_mdns`, which return the String-free error only but decode fine in core; keep all four behind `alloc` for symmetry) with `#[cfg(feature = "alloc")]`; the `cryptoid` test file runs under default features so this is invisible to it.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `cargo test -p connectome-crypto`
 Expected: all PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add crates/connectome-crypto/
@@ -1111,7 +1116,7 @@ git commit -m "crypto: crypto-ID derivation, hex display form, mDNS base32 form"
   - `pub fn generate_at(path: &std::path::Path) -> std::io::Result<CompositeSecretKey>` — creates 0600 (unix) via `OpenOptionsExt::mode(0o600)`, writes magic ‖ ed_seed ‖ mldsa_seed.
   - `pub fn load_from(path: &std::path::Path) -> std::io::Result<CompositeSecretKey>` — refuses wrong magic (`io::ErrorKind::InvalidData`), wrong size, and — on unix — wrong perms (any group/other bits set ⇒ `PermissionDenied` with a message; Review Focus 5).
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 ```rust
 use connectome_crypto::seedfile;
@@ -1158,7 +1163,7 @@ fn refuses_world_readable() {
 }
 ```
 
-- [ ] **Step 2: Run to verify fail, then implement**
+- [x] **Step 2: Run to verify fail, then implement**
 
 Run: `cargo test -p connectome-crypto --test seedfile` → FAIL (module missing). Implement:
 
@@ -1230,7 +1235,7 @@ RNG policy (resolved by the seed-form ruling): `rand_core::UnwrapErr(getrandom::
 
 Run: `cargo test -p connectome-crypto` → all PASS. Note: `generate_at` uses `create_new` — running the test twice in the same dir is safe (fresh temp dir per test via pid).
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add crates/connectome-crypto/
@@ -1256,13 +1261,13 @@ git commit -m "crypto: seed file (CTMSEED1, 0600 enforced, perms checked on load
   - `struct RelayDatagram` — spec §7.1 wrapper `[session_id: u32 BE][len: u16 BE][payload]`; `encode(session_id: u32, payload: &[u8], out: &mut [u8]) -> Result<usize, WireError>`, `session_id(buf) -> Result<u32, WireError>`, `payload(buf) -> Result<&[u8], WireError>` (borrows; the relay parses nothing else).
   - Error classes (spec §9): `pub mod error { pub const TRANSPORT: u8 = 1; pub const AUTH: u8 = 2; pub const DISCOVERY: u8 = 3; pub const POLICY: u8 = 4; pub const PROTOCOL: u8 = 5; }` plus `enum WireError { Truncated, TooLong, UnknownType(u8), InvalidInput }`.
 
-- [ ] **Step 1: Add to workspace**
+- [x] **Step 1: Add to workspace**
 
 `Cargo.toml` members: `"crates/connectome-crypto", "crates/connectome-frame"`. No shared deps needed by frame yet (pure core).
 
 `crates/connectome-frame/Cargo.toml`: same feature layout as crypto (`default = ["alloc", "std"]`), no external dependencies; dev-deps: `proptest`.
 
-- [ ] **Step 2: Write failing tests**
+- [x] **Step 2: Write failing tests**
 
 `crates/connectome-frame/tests/frame.rs`:
 
@@ -1343,7 +1348,7 @@ proptest! {
 }
 ```
 
-- [ ] **Step 3: Run to verify fail, implement**
+- [x] **Step 3: Run to verify fail, implement**
 
 Run: `cargo test -p connectome-frame` → FAIL (crates missing). Implement the three modules exactly per the interfaces block — `header.rs` and `relay.rs` are each <60 lines of positional encode/decode mirroring Task 2's pattern (`get`-checked slices, no indexing panics), `error.rs` holds the class constants and `WireError`. `lib.rs`:
 
@@ -1373,12 +1378,12 @@ pub mod frame_type {
 }
 ```
 
-- [ ] **Step 4: Run all tests to pass, verify no_std**
+- [x] **Step 4: Run all tests to pass, verify no_std**
 
 Run: `cargo test -p connectome-frame` → PASS.
 Run: `cargo build -p connectome-frame --no-default-features` → compiles.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add Cargo.toml crates/connectome-frame/
@@ -1397,7 +1402,7 @@ git commit -m "frame: version/ALPN constants, 3-byte frame header, relay datagra
 - Consumes: everything above.
 - Produces: the standing gates every later task re-runs.
 
-- [ ] **Step 1: Full suite + both gates green**
+- [x] **Step 1: Full suite + both gates green**
 
 Run:
 ```
@@ -1408,7 +1413,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 Expected: all green. Fix before proceeding; these four lines become the definition of "done" for every later task.
 
-- [ ] **Step 2: Workspace README stub**
+- [x] **Step 2: Workspace README stub**
 
 ```markdown
 # Connectome
@@ -1437,7 +1442,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add README.md crates/

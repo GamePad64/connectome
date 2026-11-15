@@ -1,7 +1,7 @@
 # Connectome v1 — decentralized protocol stack
 
 **Date:** 2026-10-15
-**Status:** Draft for review
+**Status:** v1 library closed (plans 1–6 + PeerDown + mDNS→cache); runtime landed (plans 7–8, dial + discovery runtime). Living checklist: `docs/superpowers/STATUS.md`.
 **Language:** English (code and specs); conversation with the owner in Russian.
 **Supersedes:** the "p2pnet" working name in `IDEA.md`; see §11 for naming.
 

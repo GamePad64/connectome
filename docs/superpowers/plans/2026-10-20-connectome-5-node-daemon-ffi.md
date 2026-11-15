@@ -1,6 +1,11 @@
 # Connectome Plan 5/5 — connectome-node + connectomed + connectome-ffi
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Status:** DONE (v1 slice closed; runtime polish continues) — closed 2026-10-20.
+> **Landed:** main @ d83a40d plan 5 complete. Post-close wiring on main: accept loops, gossip ingest, publish queue, mDNS poll, graceful shutdown, live peer counts (through 427d6c8). Gaps deferred to plan 7: outbound dial, shared-endpoint, PX/DHT/relay daemon wiring.
+> Checkboxes below are historical (kept for audit); do not re-execute.
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** The runtime and its shells: `connectome-node` (profiles = trust domains, event loop over sessions+discovery+gossip, roles), the `connectomed` daemon (multi-profile, config file, IPC), `connectomectl` (CLI), and `connectome-ffi` (C ABI). This closes v1.
 
@@ -46,8 +51,8 @@
   - `node::Node { profile, sessions: Mutex<HashMap<HashCite, SessionHandle>> }` with `dial(&self, id, addrs)`, `accept_loop_spawn(&self, endpoint)` skeleton.
   - `events::NodeEvent { PeerUp(HashCite), PeerDown(HashCite), TopicEvent(gossip::Event), RelayLoad(u64) }`; `events::Bus` (mpsc fanout to N subscribers).
 
-- [ ] **Step 1: failing tests** — create/load profile roundtrip; 0644 seed refused (chmod in test); two profiles = two distinct crypto-IDs (**Review Focus 1**); Bus delivers to 2 subscribers.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "node: profiles, Node struct, event bus".
+- [x] **Step 1: failing tests** — create/load profile roundtrip; 0644 seed refused (chmod in test); two profiles = two distinct crypto-IDs (**Review Focus 1**); Bus delivers to 2 subscribers.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "node: profiles, Node struct, event bus".
 
 ### Task 2: Node runtime loop — sessions, discovery wiring, gossip plumbing
 
@@ -59,8 +64,8 @@
 - Consumes: Task 1; session (connect/accept), discovery (Facade/mDNS poll), gossip (GossipHandle+PeerSource over Node's session table).
 - Produces: `runtime::NodeRuntime::spawn(Arc<Node>, endpoint, config) -> RuntimeHandle { events, shutdown() }` — drives: accept loop (bind-proof sessions into table, PeerUp/Down), mDNS poll interval, gossip PeerSource impl backed by the session table, discovery Facade lookups on dial-miss. Graceful shutdown: flag → loop exits → **cache persisted** to `{dir}/cache.bin` (bincode? no — dCBOR byte strings; v1: serialize announces array) (**Review Focus 2**), reload on boot.
 
-- [ ] **Step 1: failing tests** — two Nodes on loopback: dial via Facade cache hit → session in table + PeerUp event; shutdown persists cache; reboot reloads and answers lookup without network.
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "node: runtime loop (accept/discovery/gossip), cache persistence".
+- [x] **Step 1: failing tests** — two Nodes on loopback: dial via Facade cache hit → session in table + PeerUp event; shutdown persists cache; reboot reloads and answers lookup without network.
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green**; **Step 5: commit** "node: runtime loop (accept/discovery/gossip), cache persistence".
 
 ### Task 3: connectomed daemon + IPC + connectomectl
 
@@ -76,8 +81,8 @@
   - `connectomectl` binary: connects to socket, sends request, prints reply; `status/peers/topics/publish/relay-status` subcommands.
 - Daemon main: config load → profiles load → runtime spawn → IPC serve loop.
 
-- [ ] **Step 1: failing tests** — config TOML roundtrip; ipc::handle status returns profile names + tiers; publish routes into gossip handle; errors as `{err}` values (**Review Focus 3**).
-- [ ] **Step 2: red**; **Step 3: implement**; **Step 4: green + manual smoke doc in README (how to run daemon + ctl)**; **Step 5: commit** "connectomed: daemon, IPC, connectomectl".
+- [x] **Step 1: failing tests** — config TOML roundtrip; ipc::handle status returns profile names + tiers; publish routes into gossip handle; errors as `{err}` values (**Review Focus 3**).
+- [x] **Step 2: red**; **Step 3: implement**; **Step 4: green + manual smoke doc in README (how to run daemon + ctl)**; **Step 5: commit** "connectomed: daemon, IPC, connectomectl".
 
 ### Task 4: connectome-ffi (C ABI)
 
@@ -94,16 +99,16 @@
   - `ctm_last_error() -> *const c_char` (thread-local error slot).
 - `#[no_mangle] pub extern "C"` only; all types opaque; strings `(ptr,len)` in, NUL-terminated out.
 
-- [ ] **Step 1: failing Rust test** — node_new with a temp profile, publish, poll returns TopicEvent, free; panic-injection config (bad JSON) returns null + last_error set, no panic.
-- [ ] **Step 2: red**; **Step 3: implement** + header; **Step 4: green + `cargo build -p connectome-ffi` produces cdylib**; **Step 5: commit** "ffi: C ABI (polling model, catch_unwind, error slot)".
+- [x] **Step 1: failing Rust test** — node_new with a temp profile, publish, poll returns TopicEvent, free; panic-injection config (bad JSON) returns null + last_error set, no panic.
+- [x] **Step 2: red**; **Step 3: implement** + header; **Step 4: green + `cargo build -p connectome-ffi` produces cdylib**; **Step 5: commit** "ffi: C ABI (polling model, catch_unwind, error slot)".
 
 ### Task 5: Final gates + README (v1 closure)
 
 **Files:** README (run instructions), full suite.
 
-- [ ] **Step 1:** `cargo test` (~115 expected), leaf no_std gates, clippy --all-targets -D warnings, fmt.
-- [ ] **Step 2:** README: daemon quick start (config.toml example, connectomectl session).
-- [ ] **Step 3:** commit "plan 5 complete: v1 closed — node/daemon/ffi green under all gates".
+- [x] **Step 1:** `cargo test` (~115 expected), leaf no_std gates, clippy --all-targets -D warnings, fmt.
+- [x] **Step 2:** README: daemon quick start (config.toml example, connectomectl session).
+- [x] **Step 3:** commit "plan 5 complete: v1 closed — node/daemon/ffi green under all gates".
 
 ## Out of this plan (v1 boundary, recorded)
 

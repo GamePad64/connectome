@@ -85,7 +85,9 @@ async fn mirror_serve_one(stream: TcpStream, files: Arc<Vec<(String, Vec<u8>)>>)
 }
 
 async fn spawn_mirror(files: Vec<(String, Vec<u8>)>) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("mirror binds");
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("mirror binds");
     let addr = listener.local_addr().expect("mirror addr");
     let files = Arc::new(files);
     tokio::spawn(async move {

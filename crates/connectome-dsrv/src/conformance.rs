@@ -4,11 +4,11 @@
 //! transport never changes the semantics.
 
 use crate::contract;
-use std::future::Future;
 use connectome_crypto::cryptoid::{crypto_id, to_hex};
 use connectome_crypto::signature::{CompositeSecretKey, generate_keypair};
 use connectome_discovery::announce::{self, Announce};
 use connectome_discovery::roles::Roles;
+use std::future::Future;
 
 /// What any dsrv implementation must answer. Statuses only; bodies are
 /// checked separately where the transport can express them. Futures are
@@ -112,7 +112,11 @@ pub fn fixtures(rng: &mut impl rand_core::CryptoRng) -> Fixtures {
 pub async fn run_table<O: TableOrigin>(o: &mut O, fx: &Fixtures) {
     // 1. PUT valid → 200; GET → exact bytes.
     assert_eq!(o.put(&fx.a1_key, &fx.a1).await, 200, "row 1: PUT valid");
-    assert_eq!(o.get(&fx.a1_key).await, Ok(fx.a1.clone()), "row 1: GET exact bytes");
+    assert_eq!(
+        o.get(&fx.a1_key).await,
+        Ok(fx.a1.clone()),
+        "row 1: GET exact bytes"
+    );
 
     // 2. PUT forged → 403.
     assert_eq!(o.put(&fx.a1_key, &fx.forged).await, 403, "row 2: forged");
@@ -123,20 +127,36 @@ pub async fn run_table<O: TableOrigin>(o: &mut O, fx: &Fixtures) {
     // 4. PUT a2 (newer) then a1 (older) → 409; GET still a2.
     assert_eq!(o.put(&fx.a1_key, &fx.a2).await, 200, "row 4: PUT newer");
     assert_eq!(o.put(&fx.a1_key, &fx.a1).await, 409, "row 4: stale refused");
-    assert_eq!(o.get(&fx.a1_key).await, Ok(fx.a2.clone()), "row 4: GET still newer");
+    assert_eq!(
+        o.get(&fx.a1_key).await,
+        Ok(fx.a2.clone()),
+        "row 4: GET still newer"
+    );
 
     // 5. PUT other-id record under a1's key → 403 (key ≠ crypto_id).
-    assert_eq!(o.put(&fx.a1_key, &fx.other).await, 403, "row 5: key mismatch");
+    assert_eq!(
+        o.put(&fx.a1_key, &fx.other).await,
+        403,
+        "row 5: key mismatch"
+    );
 
     // 6. PUT a2 again (replay) → 200; state identical.
     assert_eq!(o.put(&fx.a1_key, &fx.a2).await, 200, "row 6: replay");
-    assert_eq!(o.get(&fx.a1_key).await, Ok(fx.a2.clone()), "row 6: same bytes");
+    assert_eq!(
+        o.get(&fx.a1_key).await,
+        Ok(fx.a2.clone()),
+        "row 6: same bytes"
+    );
 
     // 7. GET miss → 404.
     assert_eq!(o.get(&fx.miss_key).await, Err(404), "row 7: miss 404");
 
     // 8. PUT oversize → 413.
-    assert_eq!(o.put(&fx.a1_key, &fx.oversize).await, 413, "row 8: oversize");
+    assert_eq!(
+        o.put(&fx.a1_key, &fx.oversize).await,
+        413,
+        "row 8: oversize"
+    );
 
     // Row 9 (capacity → 503) is core-only — `CoreOrigin` in the crate
     // tests drives a `Store` with capacity 1 for it; HTTP origins with
