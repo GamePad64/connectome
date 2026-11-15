@@ -8,7 +8,7 @@ rust-version.workspace = true
 [features]
 default = ["alloc", "std"]
 gost = ["dep:kuznyechik", "dep:streebog", "dep:getrandom"]
-alloc = []
+alloc = ["dep:data-encoding"]
 std = ["alloc", "dep:getrandom"]
 
 [dependencies]
@@ -17,7 +17,9 @@ ml-dsa.workspace = true
 signature.workspace = true
 sha2.workspace = true
 rand_core.workspace = true
-data-encoding = { workspace = true, features = ["alloc"] }
+# Only the alloc-gated crypto-ID hex/base32 display forms use it
+# (cryptoid.rs `to_hex`/`to_base32`); no_std builds never touch it.
+data-encoding = { workspace = true, features = ["alloc"], optional = true }
 zeroize.workspace = true
 getrandom = { workspace = true, optional = true }
 # GOST profile (spec §11.1): national-standard suite, feature-gated like
