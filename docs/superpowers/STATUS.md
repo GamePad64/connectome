@@ -26,7 +26,10 @@ leaf `no_std` builds; clippy `-D warnings` green.
 
 ## Open — next
 
-No open *plan* file. Follow-ups live under **Known gaps** below.
+**Spec approved 2026-11-16:** subnets (`docs/superpowers/specs/2026-11-16-subnet-design.md`) —
+self-claimed `Announce.subnets` (wire break), subnet = gossip topic, DHT
+subnet-index (plan 10), meshveil consumption (NetConfig v4, `--at` retires).
+Plans 9–10 + meshveil plan to be written from it.
 
 ## Done after plan 7
 
