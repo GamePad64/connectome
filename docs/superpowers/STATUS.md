@@ -26,10 +26,13 @@ leaf `no_std` builds; clippy `-D warnings` green.
 
 ## Open — next
 
-**Spec approved 2026-11-16:** subnets (`docs/superpowers/specs/2026-11-16-subnet-design.md`) —
-self-claimed `Announce.subnets` (wire break), subnet = gossip topic, DHT
-subnet-index (plan 10), meshveil consumption (NetConfig v4, `--at` retires).
-Plans 9–10 + meshveil plan to be written from it.
+**Spec approved 2026-11-16:** realms (`docs/superpowers/specs/2026-11-16-realm-design.md`) —
+self-claimed `Announce.realms` (wire break), realm = gossip topic, DHT
+realm-index (plan 10), meshveil consumption (NetConfig v4, `--at` retires).
+Plans 9–10 + meshveil plan to be written from it. (Named "subnets" in the
+first draft; renamed to realms 2026-11-17 — "subnet" collides with
+`SubnetPolicy` and meshveil `prefixes`, "swarm" is reserved for a future
+swarm-AI idea.)
 
 ## Done after plan 7
 
