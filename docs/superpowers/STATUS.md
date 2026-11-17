@@ -29,7 +29,11 @@ leaf `no_std` builds; clippy `-D warnings` green.
 **Spec approved 2026-11-16:** realms (`docs/superpowers/specs/2026-11-16-realm-design.md`) —
 self-claimed `Announce.realms` (wire break), realm = gossip topic, DHT
 realm-index (plan 10), meshveil consumption (NetConfig v4, `--at` retires).
-Plans 9–10 + meshveil plan to be written from it. (Named "subnets" in the
+Plans written 2026-11-18: plan 9
+(`plans/2026-11-18-connectome-9-realms.md`; realm keyspace folded into it —
+plan 10 merged per the 2026-11-17 revision) + meshveil consumption plan
+(`meshveil/docs/superpowers/plans/2026-11-18-realm-consumption.md`). Not yet
+implemented. (Named "subnets" in the
 first draft; renamed to realms 2026-11-17 — "subnet" collides with
 `SubnetPolicy` and meshveil `prefixes`, "swarm" is reserved for a future
 swarm-AI idea.)
