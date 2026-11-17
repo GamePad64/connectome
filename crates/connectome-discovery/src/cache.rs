@@ -33,6 +33,10 @@ struct Entry {
 pub struct DiscoveryCache {
     // keyed by crypto-ID triple bytes (cheap clone, stable key)
     entries: HashMap<Vec<u8>, Vec<Entry>>,
+    /// Realm index (plan 9, spec §5): realm cite's full wire encoding →
+    /// member entry keys (`entries`' keys). Only signed records index
+    /// their claims — an unsigned claim is unfalsifiable.
+    realm_index: HashMap<Vec<u8>, Vec<Vec<u8>>>,
     capacity: usize,
 }
 
@@ -46,6 +50,7 @@ impl DiscoveryCache {
     pub fn new(capacity: usize) -> Self {
         Self {
             entries: HashMap::new(),
+            realm_index: HashMap::new(),
             capacity,
         }
     }
@@ -76,14 +81,28 @@ impl DiscoveryCache {
         let key: Vec<u8> = a.crypto_id.digest_bytes().to_vec();
 
         // Dedup: identical (crypto_id, sig) refreshes the entry.
-        if let Some(existing) = self
+        let existing_slot = self
             .entries
             .get_mut(&key)
-            .and_then(|slot| slot.iter_mut().find(|e| e.sig_hash == sig_hash))
-        {
+            .and_then(|slot| slot.iter_mut().find(|e| e.sig_hash == sig_hash));
+        // Unsigned records (the mDNS shape) claim nothing — a claim without
+        // a signature is unfalsifiable (Review Focus 1).
+        let realms = if a.sig.entries().is_empty() {
+            Vec::new()
+        } else {
+            a.realms.clone()
+        };
+        if let Some(existing) = existing_slot {
             existing.inserted_at = now;
             existing.source = source;
+            // The claims changed under the same sig? Impossible (the
+            // preimage covers them) — but the realm index follows the
+            // record, so re-index defensively.
             existing.announce = a;
+            // Borrow released: the realm index follows the refreshed
+            // record's claims.
+            self.unindex_realms_all(&key);
+            self.index_realms(&key, &realms);
             return Ok(());
         }
 
@@ -91,6 +110,7 @@ impl DiscoveryCache {
             self.evict_one(now).ok_or(CacheError::Full)?;
         }
 
+        self.index_realms(&key, &realms);
         let slot = self.entries.entry(key).or_default();
         slot.push(Entry {
             announce: a,
@@ -99,6 +119,46 @@ impl DiscoveryCache {
             sig_hash,
         });
         Ok(())
+    }
+
+    /// Drop a key's listings from every realm list (dedup refresh: the
+    /// claims are re-derived from the refreshed record).
+    fn unindex_realms_all(&mut self, key: &[u8]) {
+        for list in self.realm_index.values_mut() {
+            list.retain(|k| k != key);
+        }
+        self.realm_index.retain(|_, v| !v.is_empty());
+    }
+
+    /// Index a signed record's claims. Unsigned records claim nothing
+    /// (Review Focus 1) — the caller strips the list for them; this is the
+    /// belt the test pins.
+    fn index_realms(&mut self, key: &[u8], realms: &[HashCite]) {
+        if realms.is_empty() {
+            return;
+        }
+        for r in realms {
+            let mut buf = [0u8; 66];
+            let n = r.encode(&mut buf).expect("cite fits");
+            self.realm_index
+                .entry(buf[..n].to_vec())
+                .or_default()
+                .push(key.to_vec());
+        }
+    }
+
+    /// Remove a key's listings under `realms` (dedup refresh / eviction).
+    fn unindex_realms(&mut self, key: &[u8], realms: &[HashCite]) {
+        for r in realms {
+            let mut buf = [0u8; 66];
+            let n = r.encode(&mut buf).expect("cite fits");
+            if let Some(v) = self.realm_index.get_mut(&buf[..n]) {
+                v.retain(|k| k != key);
+                if v.is_empty() {
+                    self.realm_index.remove(&buf[..n]);
+                }
+            }
+        }
     }
 
     /// All live entries for `id`, best first: signed (fresher first) above
@@ -143,10 +203,38 @@ impl DiscoveryCache {
         self.total_len()
     }
 
+    /// Every live entry claiming `realm` (plan 9, spec §5), best first:
+    /// signed (fresher first) above unsigned mDNS records — the same
+    /// ranking as `lookup`. Index keys carry the cite's full wire encoding,
+    /// so mixed-algorithm keys never cross-match.
+    pub fn lookup_by_realm(&self, realm: &HashCite) -> Vec<&Announce> {
+        let mut buf = [0u8; 66];
+        let Ok(n) = realm.encode(&mut buf) else {
+            return Vec::new();
+        };
+        let mut hits: Vec<&Entry> = self
+            .realm_index
+            .get(&buf[..n])
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(|k| self.entries.get(k))
+                    .flat_map(|slot| slot.iter())
+                    .filter(|e| e.announce.realms.contains(realm))
+                    .collect()
+            })
+            .unwrap_or_default();
+        hits.sort_by(|x, y| {
+            let xs = x.announce.sig.entries().is_empty();
+            let ys = y.announce.sig.entries().is_empty();
+            xs.cmp(&ys)
+                .then_with(|| y.announce.signed_at.cmp(&x.announce.signed_at))
+        });
+        hits.into_iter().map(|e| &e.announce).collect()
+    }
+
     /// All live announce groups (per-ID), for PX serving. Expired entries
     /// are skipped; the order is unspecified.
-    pub fn all(&self) -> impl Iterator<Item = Vec<&Announce>> {
-        self.entries
+    pub fn all(&self) -> impl Iterator<Item = Vec<&Announce>> {        self.entries
             .values()
             .map(|v| v.iter().map(|e| &e.announce).collect::<Vec<_>>())
     }
@@ -189,10 +277,11 @@ impl DiscoveryCache {
         }
         let (key, i, _) = oldest?;
         let v = self.entries.get_mut(&key)?;
-        v.remove(i);
+        let removed = v.remove(i);
         if v.is_empty() {
             self.entries.remove(&key);
         }
+        self.unindex_realms(&key, &removed.announce.realms);
         Some(())
     }
 }

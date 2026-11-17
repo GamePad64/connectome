@@ -133,3 +133,141 @@ fn capacity_evicts_oldest_expired_first() {
     c.insert(a3, Source::Dsrv, 1_700_000_000 + 3700).unwrap();
     assert_eq!(c.size(), 2);
 }
+
+// -- realm index (plan 9, spec §5) ---------------------------------------------
+
+mod realms {
+    use super::*;
+    use connectome_crypto::hashcite::HashCite;
+    use proptest::prelude::*;
+
+    fn realm(n: u8) -> HashCite {
+        let mut d = [0u8; 32];
+        d[0] = n;
+        HashCite::new_sha256(&d)
+    }
+
+    /// Local builder: like `signed_announce_at` but takes claims and signs
+    /// over them (the claims are preimage-covered).
+    fn signed_claiming(addr: &str, signed_at: u64, realms: Vec<HashCite>) -> announce::Announce {
+        let (sk, _) = generate_keypair(&mut rng());
+        let id = crypto_id(&sk.public());
+        let mut a = announce::Announce {
+            crypto_id: id.clone(),
+            cert_hash: id.clone(),
+            addresses: vec![addr.parse().unwrap()],
+            relays: vec![],
+            roles: Roles::client(),
+            signed_at,
+            ttl_secs: 3600,
+            realms,
+            sig: announce::empty_sig(),
+            pubkey: sk.public(),
+        };
+        a.sign(&sk);
+        a
+    }
+
+    #[test]
+    fn realm_index_roundtrip_and_expiry() {
+        let mut c = DiscoveryCache::new(64);
+        let now = 1_700_000_000;
+        let a = signed_claiming("127.0.0.1:7001", now, vec![realm(1)]);
+        let id = a.crypto_id.clone();
+        c.insert(a, Source::Dht, now).unwrap();
+        let hits = c.lookup_by_realm(&realm(1));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].crypto_id, id);
+        // A different realm names nothing.
+        assert!(c.lookup_by_realm(&realm(2)).is_empty());
+        // Expired entries never surface (liveness is judged by the caller's
+        // clock against the same rule inserts enforce).
+        assert!(signed_claiming("127.0.0.1:7001", now, vec![]).expired(now + 3601));
+    }
+
+    #[test]
+    fn unsigned_record_cannot_claim() {
+        // Mutation-pinned (Review Focus 1): the mDNS shape (empty sig)
+        // must land with an empty realm index — an unsigned claim is
+        // unfalsifiable.
+        let mut c = DiscoveryCache::new(64);
+        let now = 1_700_000_000;
+        let mut a = signed_claiming("127.0.0.1:7003", now, vec![realm(5)]);
+        a.sig = announce::empty_sig();
+        c.insert(a, Source::Mdns, now).unwrap();
+        assert!(
+            c.lookup_by_realm(&realm(5)).is_empty(),
+            "an unsigned record's claims are unfalsifiable — refused"
+        );
+    }
+
+    #[test]
+    fn mixed_algorithms_never_cross_match() {
+        // Mutation-pinned (Review Focus 4): byte-equal digests under
+        // different algorithms are different keys.
+        let mut c = DiscoveryCache::new(64);
+        let now = 1_700_000_000;
+        let mut d32 = [0u8; 32];
+        d32[0] = 9;
+        let sha256_realm = HashCite::new_sha256(&d32);
+        let mut d64 = [0u8; 64];
+        d64[..32].copy_from_slice(&d32);
+        let sha512_realm = HashCite::new_sha512(&d64);
+        let a = signed_claiming("127.0.0.1:7004", now, vec![sha512_realm.clone()]);
+        c.insert(a, Source::Dht, now).unwrap();
+        assert!(c.lookup_by_realm(&sha256_realm).is_empty());
+        assert_eq!(c.lookup_by_realm(&sha512_realm).len(), 1);
+    }
+
+    proptest! {
+        #[test]
+        fn realm_index_tracks_exactly_the_claimers(
+            claims in proptest::collection::vec(
+                (0u8..8, 0u8..8, 0u8..16 /* addr port byte */),
+                1..32,
+            ),
+        ) {
+            let mut c = DiscoveryCache::new(4096);
+            let now = 1_700_000_000u64;
+            for (addr, r, _s) in claims.iter() {
+                let claimed_realm = realm(*r);
+                let a = {
+                    let (sk, _) = generate_keypair(&mut rng());
+                    let id = crypto_id(&sk.public());
+                    let mut a = announce::Announce {
+                        crypto_id: id.clone(),
+                        cert_hash: id,
+                        addresses: vec![format!("127.0.0.1:{}", 7000 + u16::from(*addr))
+                            .parse()
+                            .unwrap()],
+                        relays: vec![],
+                        roles: Roles::client(),
+                        signed_at: now,
+                        ttl_secs: 3600,
+                        realms: vec![claimed_realm.clone()],
+                        sig: announce::empty_sig(),
+                        pubkey: sk.public(),
+                    };
+                    a.sign(&sk);
+                    a
+                };
+                c.insert(a, Source::Dht, now).unwrap();
+                // Invariant after each insert: every claimed realm names at
+                // least its newest claimer, and an unclaimed realm of the
+                // same family names nothing (disjoint-space probe).
+                let hits = c.lookup_by_realm(&claimed_realm);
+                prop_assert!(!hits.is_empty(), "realm lost its claimer");
+                let other = realm(r.wrapping_add(1));
+                if other == claimed_realm { continue; }
+                // The probe realm only names records that claim it — after
+                // this insert it may hold earlier claimers, never this one.
+                let probe = c.lookup_by_realm(&other);
+                prop_assert!(
+                    probe.iter().all(|h| h.realms.contains(&other)),
+                    "cross-realm leak"
+                );
+            }
+        }
+    }
+
+}

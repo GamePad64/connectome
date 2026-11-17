@@ -120,7 +120,7 @@ mod realms {
     }
 
     /// A signed record claiming `realms`.
-    fn claimed(seed: u8, realms: Vec<HashCite>) -> Announce {
+    fn claimed(_seed: u8, realms: Vec<HashCite>) -> Announce {
         let (sk, _) = generate_keypair(&mut rng());
         let id = crypto_id(&sk.public());
         let mut a = Announce {
@@ -163,7 +163,7 @@ mod realms {
     fn nine_element_record_is_decode_refused() {
         // Deliberate wire break: the old 9-element shape must not decode.
         let a = claimed(1, vec![]);
-        let cbor = dcbor::CBOR::try_from_data(&a.encode()).unwrap();
+        let cbor = dcbor::CBOR::try_from_data(a.encode().as_slice()).unwrap();
         let arr = cbor.try_array().unwrap();
         assert_eq!(arr.len(), 10);
         let mut old = arr.clone();
