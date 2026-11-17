@@ -39,6 +39,7 @@ fn cache_persists_and_reloads_offline() {
         roles: Roles::client(),
         signed_at: now - 100,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };

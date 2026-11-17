@@ -1,9 +1,11 @@
 //! The Announce record (spec §4.0): a signed, cacheable statement of
 //! "this crypto-ID is reachable this way, until then".
 //!
-//! Wire form: a 9-element dCBOR array (positional, the plan-2 convention):
+//! Wire form: a 10-element dCBOR array (positional, the plan-2 convention):
 //! `[crypto_id_triple, cert_hash_cite, addresses, relays, roles, signed_at,
-//!   ttl_secs, sig, pubkey]`. The signature covers the **preimage** —
+//!   ttl_secs, realms, sig, pubkey]` — `realms` is the plan-9 wire break
+//! (spec §2): self-claimed realm memberships, max 8, signature-covered.
+//! The signature covers the **preimage** —
 //! fields 0..=5 plus the pubkey, canonically re-encoded (pinned by golden
 //! test, plan Task 2). The pubkey rides in the record: caches verify
 //! without discovery (the bind-proof precedent).
@@ -30,6 +32,10 @@ pub struct Announce {
     pub roles: crate::roles::Roles,
     pub signed_at: u64,
     pub ttl_secs: u32,
+    /// Self-claimed realm memberships (spec §2): a hint for search, never
+    /// verified by admission — the handshake pin decides. Claims ride the
+    /// signature.
+    pub realms: Vec<HashCite>,
     pub sig: SignatureList,
     pub pubkey: CompositePublicKey,
 }
@@ -50,6 +56,7 @@ pub fn signing_preimage(a: &Announce) -> Vec<u8> {
         CBOR::from(u64::from(a.roles.0)),
         CBOR::from(a.signed_at),
         CBOR::from(a.ttl_secs),
+        CBOR::from(a.realms.iter().map(cite_cbor).collect::<Vec<_>>()),
         pubkey_cbor(&a.pubkey),
     ];
     CBOR::from(fields).to_cbor_data()
@@ -115,19 +122,22 @@ impl Announce {
             CBOR::from(u64::from(self.roles.0)),
             CBOR::from(self.signed_at),
             CBOR::from(self.ttl_secs),
+            CBOR::from(self.realms.iter().map(cite_cbor).collect::<Vec<_>>()),
             CBOR::to_byte_string(sig_buf),
             pubkey_cbor(&self.pubkey),
         ];
         CBOR::from(fields).to_cbor_data()
     }
 
-    /// Strict decode: exactly 9 elements, defined role bits, well-formed
-    /// cites and signature list. Never silent about extras (spec §7.2).
+    /// Strict decode: exactly 10 elements (plan-9 wire break — the old
+    /// 9-element form is decode-refused), defined role bits, well-formed
+    /// cites, claims (max [`MAX_REALMS`]) and signature list. Never silent
+    /// about extras (spec §7.2).
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         use connectome_crypto::registry::CodecError;
         let cbor = CBOR::try_from_data(bytes).map_err(|_| DecodeError::Malformed)?;
         let arr = cbor.try_array().map_err(|_| DecodeError::Malformed)?;
-        if arr.len() != 9 {
+        if arr.len() != 10 {
             return Err(DecodeError::Malformed);
         }
         let cite_at = |i: usize| -> Result<HashCite, DecodeError> {
@@ -171,13 +181,26 @@ impl Announce {
             .clone()
             .try_into()
             .map_err(|_| DecodeError::Malformed)?;
-        let sig_bytes = arr[7]
+        let realm_arr = arr[7].try_array().map_err(|_| DecodeError::Malformed)?;
+        if realm_arr.len() > MAX_REALMS {
+            return Err(DecodeError::TooManyRealms);
+        }
+        let mut realms = Vec::with_capacity(realm_arr.len());
+        for el in &realm_arr {
+            let b = el.try_byte_string().map_err(|_| DecodeError::Malformed)?;
+            realms.push(
+                HashCite::decode(b.as_slice())
+                    .map_err(DecodeError::Codec)?
+                    .0,
+            );
+        }
+        let sig_bytes = arr[8]
             .try_byte_string()
             .map_err(|_| DecodeError::Malformed)?;
         let sig = SignatureList::decode(sig_bytes.as_slice())
             .map_err(|_| DecodeError::Malformed)?
             .0;
-        let pk_bytes = arr[8]
+        let pk_bytes = arr[9]
             .try_byte_string()
             .map_err(|_| DecodeError::Malformed)?;
         let pubkey = parse_pubkey(pk_bytes.as_slice()).ok_or(DecodeError::Malformed)?;
@@ -190,6 +213,7 @@ impl Announce {
             roles,
             signed_at,
             ttl_secs,
+            realms,
             sig,
             pubkey,
         })
@@ -201,7 +225,13 @@ impl Announce {
 pub enum DecodeError {
     Malformed,
     Codec(CodecError),
+    /// More than [`MAX_REALMS`] realm claims in one record (spec §2).
+    TooManyRealms,
 }
+
+/// Max realm claims per announce (spec §2): the announce stays small and
+/// the claim list is not a spam vector.
+pub const MAX_REALMS: usize = 8;
 
 fn parse_pubkey(bytes: &[u8]) -> Option<CompositePublicKey> {
     use connectome_crypto::signature::{ED_PK, MLDSA_PK};

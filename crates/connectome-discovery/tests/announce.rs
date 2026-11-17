@@ -22,6 +22,7 @@ fn fresh() -> Announce {
         roles: Roles::client() | Roles::relay(),
         signed_at: 1_700_000_000,
         ttl_secs: 3600,
+        realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey: sk.public(),
     };
@@ -104,4 +105,83 @@ fn preimage_is_deterministic() {
     // Changing an address changes the preimage.
     a.addresses.clear();
     assert_ne!(a.signing_preimage(), p1);
+}
+
+// -- realms (plan 9, spec §2) --------------------------------------------------
+
+mod realms {
+    use super::*;
+    use connectome_crypto::hashcite::HashCite;
+
+    fn realm_cite(n: u8) -> HashCite {
+        let mut d = [0u8; 32];
+        d[0] = n;
+        HashCite::new_sha256(&d)
+    }
+
+    /// A signed record claiming `realms`.
+    fn claimed(seed: u8, realms: Vec<HashCite>) -> Announce {
+        let (sk, _) = generate_keypair(&mut rng());
+        let id = crypto_id(&sk.public());
+        let mut a = Announce {
+            crypto_id: id.clone(),
+            cert_hash: id,
+            addresses: vec!["127.0.0.1:7000".parse().unwrap()],
+            relays: vec![],
+            roles: Roles::client(),
+            signed_at: 1_700_000_000,
+            ttl_secs: 3600,
+            realms,
+            sig: connectome_discovery::announce::empty_sig(),
+            pubkey: sk.public(),
+        };
+        a.sign(&sk);
+        a
+    }
+
+    #[test]
+    fn claims_roundtrip_and_sign() {
+        let a = claimed(1, vec![realm_cite(1), realm_cite(2)]);
+        let back = Announce::decode(&a.encode()).expect("10-element decodes");
+        assert_eq!(back.realms, vec![realm_cite(1), realm_cite(2)]);
+        assert!(back.verify(), "signature covers realms");
+    }
+
+    #[test]
+    fn claim_mutation_dies_at_verify() {
+        // Mutation-pinned: exercise preimage coverage without byte-offset
+        // arithmetic — encode does NOT re-sign.
+        let a = claimed(7, vec![realm_cite(7)]);
+        let mut back = Announce::decode(&a.encode()).unwrap();
+        back.realms[0] = realm_cite(8);
+        let evil = back.encode();
+        let re = Announce::decode(&evil).expect("mutated record still decodes");
+        assert!(!re.verify(), "mutated claim must die at verify");
+    }
+
+    #[test]
+    fn nine_element_record_is_decode_refused() {
+        // Deliberate wire break: the old 9-element shape must not decode.
+        let a = claimed(1, vec![]);
+        let cbor = dcbor::CBOR::try_from_data(&a.encode()).unwrap();
+        let arr = cbor.try_array().unwrap();
+        assert_eq!(arr.len(), 10);
+        let mut old = arr.clone();
+        old.remove(7); // drop realms
+        let bytes = dcbor::CBOR::from(old).to_cbor_data();
+        assert!(
+            Announce::decode(&bytes).is_err(),
+            "9-element record must be decode-refused"
+        );
+    }
+
+    #[test]
+    fn over_limit_realms_refused_by_name() {
+        let realms: Vec<_> = (0..9).map(|n| realm_cite(n as u8)).collect();
+        let a = claimed(1, realms);
+        match Announce::decode(&a.encode()) {
+            Err(connectome_discovery::announce::DecodeError::TooManyRealms) => {}
+            other => panic!("expected TooManyRealms, got {other:?}"),
+        }
+    }
 }

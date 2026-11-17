@@ -151,6 +151,7 @@ fn signed_announce(rt: &connectome_node::endpoint::ProfileRuntime) -> Announce {
         roles: Roles::client(),
         signed_at: node_runtime::now_secs(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: rt.profile.secret.public(),
     };

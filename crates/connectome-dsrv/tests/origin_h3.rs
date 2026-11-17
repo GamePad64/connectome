@@ -272,6 +272,7 @@ async fn cache_control_on_200_and_404() {
         roles: connectome_discovery::roles::Roles::client(),
         signed_at: harness::now_secs(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey: sk.public(),
     };

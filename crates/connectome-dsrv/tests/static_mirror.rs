@@ -129,6 +129,7 @@ async fn dsrv_client_reads_static_mirror() {
         roles: Roles::client(),
         signed_at: now,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };
@@ -146,6 +147,7 @@ async fn dsrv_client_reads_static_mirror() {
         roles: Roles::client(),
         signed_at: now,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk2.public(),
     };
@@ -210,6 +212,7 @@ async fn dsrv_client_put_non_2xx_is_err() {
         roles: Roles::client(),
         signed_at: now,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };

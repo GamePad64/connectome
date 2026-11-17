@@ -77,6 +77,7 @@ fn daemon_builds_runtime_and_serves_discovery_ipc() {
         roles: connectome_discovery::roles::Roles::client(),
         signed_at: connectome_node::runtime::now_secs(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey: rt_prof.profile.secret.public(),
     };

@@ -131,6 +131,7 @@ fn signed_own(rt: &ProfileRuntime, addr: std::net::SocketAddr) -> Announce {
         roles: Roles::client(),
         signed_at: connectome_node::runtime::now_secs(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: rt.profile.secret.public(),
     };

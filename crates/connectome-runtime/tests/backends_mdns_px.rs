@@ -125,6 +125,7 @@ async fn px_task_full_exchanges_over_session() {
             roles: Roles::client(),
             signed_at: now,
             ttl_secs: 3600,
+            realms: vec![],
             sig: connectome_discovery::announce::empty_sig(),
             pubkey: b.profile.secret.public(),
         };
@@ -223,6 +224,7 @@ async fn px_request_only_still_requests() {
             roles: Roles::client(),
             signed_at: now,
             ttl_secs: 3600,
+            realms: vec![],
             sig: connectome_discovery::announce::empty_sig(),
             pubkey: b.profile.secret.public(),
         };
@@ -331,6 +333,7 @@ async fn px_exchange_refuses_forged_reply() {
             roles: Roles::client(),
             signed_at: connectome_node::runtime::now_secs(),
             ttl_secs: 3600,
+            realms: vec![],
             sig: connectome_discovery::announce::empty_sig(),
             pubkey: b.profile.secret.public(),
         };

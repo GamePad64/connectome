@@ -389,6 +389,7 @@ pub fn publish_local_announce(
         roles,
         signed_at: now,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: rt.profile.secret.public(),
     };

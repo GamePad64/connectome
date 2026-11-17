@@ -60,6 +60,7 @@ fn signed_record(addr: &str, signed_at: u64) -> announce::Announce {
         roles: Roles::client(),
         signed_at,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };
@@ -94,6 +95,7 @@ fn pin_unsigned_announce_refused() {
         roles: Roles::client(),
         signed_at: contract::T0,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };
@@ -131,6 +133,7 @@ fn pin_stale_not_overwritten() {
             roles: Roles::client(),
             signed_at,
             ttl_secs: 3600,
+            realms: vec![],
             sig: announce::empty_sig(),
             pubkey: sk.public(),
         };
@@ -225,6 +228,7 @@ fn capacity_full_store_returns_503() {
         roles: Roles::client(),
         signed_at: contract::T0,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk1.public(),
     };

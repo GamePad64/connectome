@@ -37,6 +37,7 @@ fn own_record(rt: &ProfileRuntime) -> Announce {
         roles: Roles::client(),
         signed_at: connectome_node::runtime::now_secs(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: rt.profile.secret.public(),
     };
@@ -329,6 +330,7 @@ async fn set_policy_gates_admission() {
         roles: connectome_discovery::roles::Roles::client(),
         signed_at: connectome_node::runtime::now_secs(),
         ttl_secs: 600,
+        realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey: foreign_sk.public(),
     };

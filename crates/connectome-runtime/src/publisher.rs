@@ -72,6 +72,7 @@ pub fn own_announce(
         roles,
         signed_at,
         ttl_secs,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: rt.profile.secret.public(),
     }

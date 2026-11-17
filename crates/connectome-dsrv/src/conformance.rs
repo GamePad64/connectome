@@ -55,6 +55,7 @@ fn signed(sk: &CompositeSecretKey, signed_at: u64, ttl: u32, addr: &str) -> Anno
         roles: Roles::client(),
         signed_at,
         ttl_secs: ttl,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };

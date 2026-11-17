@@ -222,6 +222,7 @@ async fn well_known_and_cache_control_headers() {
         roles: connectome_discovery::roles::Roles::client(),
         signed_at: connectome_dsrv::contract::now_secs(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey: sk.public(),
     };

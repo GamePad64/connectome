@@ -26,6 +26,7 @@ fn golden_announce_stability() {
         roles: Roles::client(),
         signed_at: 1_700_000_000,
         ttl_secs: 3600,
+        realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey: sk.public(),
     };

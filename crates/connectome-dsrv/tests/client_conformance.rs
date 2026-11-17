@@ -232,6 +232,7 @@ fn signed_record(sk: &connectome_crypto::signature::CompositeSecretKey, ttl: u32
         roles: Roles::client(),
         signed_at: contract::now_secs(),
         ttl_secs: ttl,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };

@@ -53,6 +53,7 @@ async fn px_transfers_foreign_announce() {
         roles: Roles::client(),
         signed_at: now(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: x_sk.public(),
     };

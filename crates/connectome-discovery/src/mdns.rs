@@ -75,6 +75,9 @@ pub fn local_announce(
         roles: Roles::client(),
         signed_at: now,
         ttl_secs: MDNS_TTL_SECS,
+        // Unsigned record: no claims (spec Review Focus 1 — an unsigned
+        // claim is unfalsifiable).
+        realms: vec![],
         sig: announce::empty_sig(),
         // Placeholder: mDNS does not carry the composite pubkey. The
         // handshake pin is the real authentication step.

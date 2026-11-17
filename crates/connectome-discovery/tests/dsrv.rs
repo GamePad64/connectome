@@ -23,6 +23,7 @@ fn signed_fresh(addr: &str) -> announce::Announce {
         roles: Roles::client(),
         signed_at: 1_700_000_000,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };
@@ -83,6 +84,7 @@ fn expired_rejected() {
         roles: Roles::client(),
         signed_at: 1_700_000_000 - 7200,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };

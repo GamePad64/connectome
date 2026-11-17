@@ -105,6 +105,7 @@ async fn dial_failed_demotes_only_named_source() {
         roles: Roles::client(),
         signed_at: now,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };
@@ -117,6 +118,7 @@ async fn dial_failed_demotes_only_named_source() {
         roles: Roles::client(),
         signed_at: now + 1,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };

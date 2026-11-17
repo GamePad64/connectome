@@ -45,6 +45,7 @@ fn signed_announce(secret: &CompositeSecretKey) -> Announce {
         roles: Roles::client(),
         signed_at: connectome_node::runtime::now_secs(),
         ttl_secs: 600,
+        realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey: secret.public(),
     };

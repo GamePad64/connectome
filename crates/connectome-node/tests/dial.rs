@@ -49,6 +49,7 @@ fn announce_with_relays_for(
         roles: Roles::client(),
         signed_at,
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: profile.secret.public(),
     };
@@ -152,6 +153,7 @@ async fn dial_failed_demotes_source() {
         roles: Roles::client(),
         signed_at: now(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };
@@ -338,6 +340,7 @@ async fn dial_relayed_arm_demotes_target_not_relay() {
         roles: Roles::client(),
         signed_at: now(),
         ttl_secs: 3600,
+        realms: vec![],
         sig: announce::empty_sig(),
         pubkey: sk.public(),
     };
