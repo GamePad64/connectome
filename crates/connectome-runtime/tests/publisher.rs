@@ -64,6 +64,7 @@ async fn pin_publisher_signed_at_monotonic() {
         Roles::client(),
         u32::MAX,
         seed_signed_at,
+        vec![],
     );
     seed.sign(&rt.profile.secret);
     rt.profile
@@ -82,6 +83,7 @@ async fn pin_publisher_signed_at_monotonic() {
         Roles::client(),
         3600,
         back_then,
+        vec![],
     )
     .await;
     assert_eq!(
@@ -202,6 +204,7 @@ async fn dsrv_sink_puts_record() {
         Roles::client(),
         3600,
         now,
+        vec![],
     )
     .await;
 
@@ -232,4 +235,60 @@ fn test_client() -> Arc<hclient::Client> {
         .build()
         .expect("client builds"),
     )
+}
+
+// -- realm claims (plan 9, spec §2) ----------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn own_announce_carries_claims_and_signs_them() {
+    let rt = embed_rt("t6realm");
+    let realm = {
+        let mut d = [0u8; 32];
+        d[0] = 7;
+        connectome_crypto::hashcite::HashCite::new_sha256(&d)
+    };
+    let realms = vec![realm.clone()];
+    let a = own_announce(
+        &rt,
+        vec![rt.local_addr().unwrap()],
+        Roles::client(),
+        3600,
+        1_700_000_000,
+        realms.clone(),
+    );
+    assert_eq!(a.realms, realms, "own announce carries the claims");
+    let mut signed = a.clone();
+    signed.sign(&rt.profile.secret);
+    assert!(signed.verify(), "signature covers the claims");
+    // Mutation pin (preimage coverage end to end).
+    let mut back =
+        connectome_discovery::announce::Announce::decode(&signed.encode()).unwrap();
+    back.realms[0] = {
+        let mut d = [0u8; 32];
+        d[0] = 8;
+        connectome_crypto::hashcite::HashCite::new_sha256(&d)
+    };
+    assert!(!back.verify(), "mutated claim must die at verify");
+
+    // publish_round threads the claims into the produced record.
+    let sinks = PublishSinks::default();
+    let produced = publish_round(
+        &rt,
+        &sinks,
+        vec![rt.local_addr().unwrap()],
+        Roles::client(),
+        3600,
+        1_700_000_000,
+        realms,
+    )
+    .await;
+    assert_eq!(
+        produced.realms,
+        vec![{
+            let mut d = [0u8; 32];
+            d[0] = 7;
+            connectome_crypto::hashcite::HashCite::new_sha256(&d)
+        }],
+        "publish_round carries the claims"
+    );
 }

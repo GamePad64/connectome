@@ -121,6 +121,10 @@ pub struct RuntimeConfig {
     /// relay()` when it runs the relay role (Task 12); everything
     /// else stays `client()`.
     pub roles: connectome_discovery::roles::Roles,
+    /// Realms this node claims in every self-announce (plan 9, spec §2).
+    /// Empty = no claims. Claims ride the signature; the DHT overlay
+    /// additionally STOREs the own announce under each claimed realm.
+    pub realms: Vec<connectome_crypto::hashcite::HashCite>,
 }
 
 impl RuntimeConfig {
@@ -141,6 +145,7 @@ impl RuntimeConfig {
             cache_path: None,
             ttl_secs: 3600,
             roles: connectome_discovery::roles::Roles::client(),
+            realms: Vec::new(),
         }
     }
 }

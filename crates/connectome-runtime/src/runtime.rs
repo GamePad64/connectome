@@ -355,6 +355,7 @@ impl Runtime {
             },
             cfg.ttl_secs,
             cfg.roles,
+            cfg.realms.clone(),
             stop_rx.clone(),
             Arc::clone(&live),
         ));

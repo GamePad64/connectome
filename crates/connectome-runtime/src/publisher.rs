@@ -62,6 +62,7 @@ pub fn own_announce(
     roles: Roles,
     ttl_secs: u32,
     signed_at: u64,
+    realms: Vec<HashCite>,
 ) -> Announce {
     let id = rt.crypto_id();
     Announce {
@@ -72,7 +73,7 @@ pub fn own_announce(
         roles,
         signed_at,
         ttl_secs,
-        realms: vec![],
+        realms,
         sig: announce::empty_sig(),
         pubkey: rt.profile.secret.public(),
     }
@@ -101,11 +102,12 @@ pub async fn publish_round(
     roles: Roles,
     ttl_secs: u32,
     now: u64,
+    realms: Vec<HashCite>,
 ) -> Announce {
     let id = rt.crypto_id();
     let last = last_own_signed_at(rt, &id);
     let signed_at = next_signed_at(last, now);
-    let mut a = own_announce(rt, addrs, roles, ttl_secs, signed_at);
+    let mut a = own_announce(rt, addrs, roles, ttl_secs, signed_at, realms);
     a.sign(&rt.profile.secret);
 
     // Local cache first: the self view must exist even if every sink
@@ -142,6 +144,7 @@ pub async fn publish_task(
     sinks: PublishSinks,
     ttl_secs: u32,
     roles: Roles,
+    realms: Vec<HashCite>,
     mut stop_rx: watch::Receiver<bool>,
     alive: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
@@ -166,7 +169,8 @@ pub async fn publish_task(
             // Nothing to advertise yet (interfaces down, NAT quiet):
             // skip the round — an empty-address record is noise.
             if !addrs.is_empty() {
-                publish_round(&rt, &sinks, addrs, roles, ttl_secs, now).await;
+                publish_round(&rt, &sinks, addrs, roles, ttl_secs, now, realms.clone())
+                    .await;
             }
         }
     }
