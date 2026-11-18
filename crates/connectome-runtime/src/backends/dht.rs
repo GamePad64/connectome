@@ -166,6 +166,11 @@ pub fn serve_dht_body(
                 .collect();
             dcbor::CBOR::from(items).to_cbor_data()
         }
+        Some(5) => {
+            // Realm STORE (plan 9, spec §5): the same policy gate the
+            // plain STORE arm uses — admit judges the *record's* id.
+            dht::serve_store_realm(body, cache, now, &admit).0
+        }
         Some(4) => {
             let mut candidates: Vec<HashCite> = contacts.to_vec();
             candidates.extend(cache_ids(cache));
@@ -283,6 +288,17 @@ pub async fn dht_task(
                 for peer_id in targets {
                     if let Some(handle) = rt.session_get(&peer_id) {
                         let _ = dht_exchange(&handle, &body).await;
+                    }
+                }
+                // Realm keyspace fan-out (plan 9, spec §5): the own
+                // announce is also STOREd under each realm it claims, to
+                // the k nearest that realm key.
+                for realm in &ann.realms {
+                    let body = dht::encode_store_realm(realm, &ann);
+                    for peer_id in table.nearest(realm, dht::K) {
+                        if let Some(handle) = rt.session_get(&peer_id) {
+                            let _ = dht_exchange(&handle, &body).await;
+                        }
                     }
                 }
             }

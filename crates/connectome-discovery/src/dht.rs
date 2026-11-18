@@ -33,6 +33,9 @@ const TAG_STORE: u64 = 1;
 const TAG_FIND: u64 = 2;
 const TAG_PING: u64 = 3;
 pub const TAG_FIND_NODE: u64 = 4;
+/// Realm-keyed STORE (plan 9, spec §5): file a verified announce under a
+/// realm id it claims. Policy-gated at the serve site.
+pub const TAG_STORE_REALM: u64 = 5;
 
 fn cite_cbor(c: &HashCite) -> CBOR {
     let mut triple = [0u8; 66];
@@ -75,6 +78,60 @@ pub fn serve_store(request: &[u8], cache: &mut DiscoveryCache, now: u64) -> (Vec
     }
 }
 
+// -- STORE (realm keyspace) ---------------------------------------------------
+
+/// `TAG_STORE_REALM [realm_cite, announce_bytes]` — file `announce` under
+/// the realm id it claims (plan 9, spec §5).
+pub fn encode_store_realm(realm: &HashCite, a: &Announce) -> Vec<u8> {
+    CBOR::from(vec![
+        CBOR::from(TAG_STORE_REALM),
+        cite_cbor(realm),
+        CBOR::to_byte_string(a.encode()),
+    ])
+    .to_cbor_data()
+}
+
+/// Serve a realm STORE: verify the announce (signature + self-consistency),
+/// demand the record actually claims `realm`, then consult `admit` (the
+/// profile's policy — a stranger cannot stuff its announce into a closed
+/// realm's index). Returns the reply bytes and whether the record was
+/// accepted.
+pub fn serve_store_realm(
+    request: &[u8],
+    cache: &mut DiscoveryCache,
+    now: u64,
+    admit: &dyn Fn(&HashCite) -> bool,
+) -> (Vec<u8>, bool) {
+    let parsed = (|| -> Option<(HashCite, Announce)> {
+        let arr = CBOR::try_from_data(request).ok()?.try_array().ok()?;
+        if arr.len() != 3 || u64::try_from(i64::try_from(arr[0].clone()).ok()?).ok()? != TAG_STORE_REALM {
+            return None;
+        }
+        let realm_bytes = arr[1].try_byte_string().ok()?;
+        let realm = HashCite::decode(realm_bytes.as_slice()).ok()?.0;
+        let bytes = arr[2].try_byte_string().ok()?;
+        let a = Announce::decode(bytes.as_slice()).ok()?;
+        Some((realm, a))
+    })();
+    let Some((realm, a)) = parsed else {
+        return (err_reply("malformed"), false);
+    };
+    if !a.verify() {
+        return (err_reply("forged"), false);
+    }
+    if !a.realms.contains(&realm) {
+        return (err_reply("rejected"), false);
+    }
+    if !admit(&a.crypto_id) {
+        return (err_reply("refused"), false);
+    }
+    match cache.insert(a, crate::Source::Dht, now) {
+        Ok(()) => (ok_reply(), true),
+        Err(crate::cache::CacheError::Expired) => (err_reply("expired"), false),
+        Err(_) => (err_reply("rejected"), false),
+    }
+}
+
 // -- FIND_VALUE --------------------------------------------------------------
 
 pub fn encode_find_value(id: &HashCite) -> Vec<u8> {
@@ -94,7 +151,18 @@ pub fn serve_find_value(request: &[u8], cache: &DiscoveryCache) -> Vec<Announce>
     })() else {
         return Vec::new();
     };
-    cache.lookup(&id).into_iter().cloned().collect()
+    let mut hits: Vec<Announce> = cache.lookup(&id).into_iter().cloned().collect();
+    if hits.is_empty() {
+        // The realm keyspace: the same key space serves realm ids (plan 9,
+        // spec §5). Index keys are full cite encodings, so a crypto-id key
+        // and a realm key never collide.
+        hits = cache
+            .lookup_by_realm(&id)
+            .into_iter()
+            .cloned()
+            .collect();
+    }
+    hits
 }
 
 /// Peek a request's verb tag (the first array element) without full

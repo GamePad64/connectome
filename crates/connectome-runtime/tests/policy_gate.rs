@@ -387,3 +387,66 @@ async fn policy_is_readable_from_the_profile_runtime() {
     assert!(rt.policy_allows(&rt.crypto_id()));
     assert!(!rt.policy_allows(&fid));
 }
+
+// -- realm STORE gate (plan 9, spec §5) ------------------------------------------
+
+#[test]
+fn serve_dht_body_gates_realm_store() {
+    // Mutation-pinned: the TAG_STORE_REALM verb through the responder's
+    // dispatch — refused id's record lands nowhere; admitted id's lands
+    // and the realm index fills.
+    use connectome_crypto::hashcite::HashCite;
+    use connectome_discovery::cache::DiscoveryCache;
+    use connectome_discovery::dht;
+
+    let realm = {
+        let mut d = [0u8; 32];
+        d[0] = 42;
+        HashCite::new_sha256(&d)
+    };
+    let (member_sk, mut member, _) = foreign();
+    member.realms = vec![realm.clone()];
+    member.sign(&member_sk);
+
+    let cache = DiscoveryCache::new(64);
+    let mut cache = cache;
+
+    // Stranger (id nobody allows) files itself into the realm.
+    let (stranger_sk, mut stranger, _) = foreign_id_call();
+    stranger.realms = vec![realm.clone()];
+    stranger.sign(&stranger_sk);
+    let allowed: std::collections::HashSet<[u8; 34]> = {
+        let mut t = [0u8; 34];
+        member.crypto_id.encode(&mut t).unwrap();
+        [t].into_iter().collect()
+    };
+    let admit = |id: &HashCite| {
+        let mut t = [0u8; 34];
+        id.encode(&mut t).is_ok() && allowed.contains(&t)
+    };
+    let req = dht::encode_store_realm(&realm, &stranger);
+    let resp = connectome_runtime::backends::dht::serve_dht_body(
+        &req, &mut cache, &admit, &[], 1_700_000_000,
+    );
+    assert!(
+        !resp.is_empty(),
+        "stranger's realm STORE must be refused (named reply)"
+    );
+    assert!(cache.lookup_by_realm(&realm).is_empty());
+
+    // The member's own realm STORE passes.
+    let req = dht::encode_store_realm(&realm, &member);
+    let _ = connectome_runtime::backends::dht::serve_dht_body(
+        &req, &mut cache, &admit, &[], 1_700_000_000,
+    );
+    assert_eq!(cache.lookup_by_realm(&realm).len(), 1);
+}
+
+/// Local helper mirroring `foreign()` but returning the secret key too
+/// (the realm test needs to re-sign after claiming).
+fn foreign_id_call() -> (CompositeSecretKey, Announce, HashCite) {
+    let sk = composite(12);
+    let a = signed_announce(&sk);
+    let id = crypto_id(&sk.public());
+    (sk, a, id)
+}

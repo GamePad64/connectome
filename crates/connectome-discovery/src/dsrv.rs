@@ -71,8 +71,13 @@ pub fn handle_request(request: &[u8], cache: &mut DiscoveryCache, now: u64) -> V
                 Ok((c, _)) => c,
                 Err(_) => return err_reply("malformed"),
             };
-            let hits: Vec<CBOR> = cache
-                .lookup(&id)
+            let mut hits: Vec<Announce> = cache.lookup(&id).into_iter().cloned().collect();
+            if hits.is_empty() {
+                // The realm keyspace (plan 9, spec §5): the same fall-through
+                // the DHT FIND_VALUE verb makes — a realm id names a group.
+                hits = cache.lookup_by_realm(&id).into_iter().cloned().collect();
+            }
+            let hits: Vec<CBOR> = hits
                 .into_iter()
                 .map(|a| CBOR::to_byte_string(a.encode()))
                 .collect();
