@@ -74,7 +74,18 @@ round-trip, one deliberate wire break instead of two mechanisms.
   green; they are the integration proof.
 - pds/meshveil transport tests green on the new path-deps.
 
-## 6. Scope note for the plan
+## 6. Transport law (fixed)
+
+**Peer-plane transport is QUIC, always.** No HTTP/1.1 or h3 between
+peers — in any profile, current or alternative implementation. HTTP
+(h1/h3) exists only at the infrastructure boundary (dsrv origin and
+client), which is where it already lives. A simplified peer
+implementation simplifies the *channel set*, never the transport:
+QUIC (quinn or equivalent) with the bind-proof handshake is the entry
+ticket. This closes the "h3 between peers" question on principle, not
+on library maturity — no revisit trigger.
+
+## 7. Scope note for the plan
 
 Touch: `px_wire.rs`, `backends/demux.rs`, `backends/dht.rs`
 (`dht_exchange`), `relay_role.rs`, `relayed.rs`, the shared framing

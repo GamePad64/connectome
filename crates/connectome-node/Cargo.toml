@@ -19,3 +19,14 @@ quinn.workspace = true
 [dev-dependencies]
 getrandom.workspace = true
 rand_core.workspace = true
+
+# Throughput bench (principle 5): tokio multi-thread needed for the
+# three-node harness; statistics are hand-rolled (MiB/s), not criterion —
+# the metric is seconds-scale, not nanoseconds-scale.
+[[bench]]
+name = "throughput"
+harness = false
+
+[dev-dependencies.tokio]
+workspace = true
+features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync"]
