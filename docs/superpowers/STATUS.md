@@ -54,7 +54,7 @@ Ordered by how much they block real multi-machine use:
 4. **WebTransport / browser path** (spec §2, feature-gated post-v1)
 5. **Cross-compile CI** with aws-lc toolchains (`platforms.md`)
 6. **Windows named-pipe accept** packaging
-7. **Relay throughput benchmark** (spec §10)
+7. ~~Relay throughput benchmark~~ **landed 2026-11-19** (`aae1dc2`, `benches/throughput.rs`: direct ~247 MiB/s, relayed ~74 MiB/s loopback)
 8. **Dial latency on filtered paths**: direct connect waits the full QUIC handshake timeout (~30 s) per unreachable address before the relayed arm (quinn default `max_idle_timeout`); ICMP-unreachable does not fail fast. Product dial UX wants a per-attempt deadline. (Surfaced by the relayed-arm tests; loopback-refused addresses fail fast, blackholes do not.)
 9. Spec §12 list remains out of scope: multi-hop, ACP, WebRTC, TURN, Reticulum, MCU bring-up, blob RPC, reputation
 
