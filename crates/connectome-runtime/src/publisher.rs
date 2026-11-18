@@ -170,8 +170,7 @@ pub async fn publish_task(
             // Nothing to advertise yet (interfaces down, NAT quiet):
             // skip the round — an empty-address record is noise.
             if !addrs.is_empty() {
-                publish_round(&rt, &sinks, addrs, roles, ttl_secs, now, realms.clone())
-                    .await;
+                publish_round(&rt, &sinks, addrs, roles, ttl_secs, now, realms.clone()).await;
             }
         }
     }

@@ -261,8 +261,7 @@ async fn own_announce_carries_claims_and_signs_them() {
     signed.sign(&rt.profile.secret);
     assert!(signed.verify(), "signature covers the claims");
     // Mutation pin (preimage coverage end to end).
-    let mut back =
-        connectome_discovery::announce::Announce::decode(&signed.encode()).unwrap();
+    let mut back = connectome_discovery::announce::Announce::decode(&signed.encode()).unwrap();
     back.realms[0] = {
         let mut d = [0u8; 32];
         d[0] = 8;

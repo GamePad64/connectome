@@ -206,7 +206,10 @@ mod realms {
         let a = signed_claiming("127.0.0.1:7101", vec![realm(2)]);
         let req = dht::encode_store_realm(&realm(3), &a); // claims realm(2), filed under realm(3)
         let (_, ok) = dht::serve_store_realm(&req, &mut cache, now, &|_| true);
-        assert!(!ok, "a record cannot be filed under a realm it does not claim");
+        assert!(
+            !ok,
+            "a record cannot be filed under a realm it does not claim"
+        );
         assert!(cache.lookup_by_realm(&realm(3)).is_empty());
     }
 
@@ -240,7 +243,10 @@ mod realms {
         back.realms = vec![realm(3)]; // mutate claims post-sign
         let req = dht::encode_store_realm(&realm(3), &back);
         let (resp, ok) = dht::serve_store_realm(&req, &mut cache, now, &|_| true);
-        assert!(!ok, "verify() fails on mutated claims — the gate never sees it");
+        assert!(
+            !ok,
+            "verify() fails on mutated claims — the gate never sees it"
+        );
         assert!(is_err(&resp, "forged"));
     }
 }

@@ -426,7 +426,11 @@ fn serve_dht_body_gates_realm_store() {
     };
     let req = dht::encode_store_realm(&realm, &stranger);
     let resp = connectome_runtime::backends::dht::serve_dht_body(
-        &req, &mut cache, &admit, &[], 1_700_000_000,
+        &req,
+        &mut cache,
+        &admit,
+        &[],
+        1_700_000_000,
     );
     assert!(
         !resp.is_empty(),
@@ -437,7 +441,11 @@ fn serve_dht_body_gates_realm_store() {
     // The member's own realm STORE passes.
     let req = dht::encode_store_realm(&realm, &member);
     let _ = connectome_runtime::backends::dht::serve_dht_body(
-        &req, &mut cache, &admit, &[], 1_700_000_000,
+        &req,
+        &mut cache,
+        &admit,
+        &[],
+        1_700_000_000,
     );
     assert_eq!(cache.lookup_by_realm(&realm).len(), 1);
 }

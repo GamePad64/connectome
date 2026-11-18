@@ -274,22 +274,15 @@ async fn joiner_with_only_realm_id_finds_member() {
     // The probe realm first — the index is not a wildcard (mutation pin).
     let mut table = connectome_runtime::backends::dht::RoutingTable::new(rt_c.crypto_id());
     table.note(&b_id);
-    let probe_hits = connectome_runtime::backends::dht::iterative_lookup(
-        &rt_c, &mut table, &probe_realm,
-    )
-    .await;
-    assert!(
-        probe_hits.is_empty(),
-        "unclaimed realm must name nothing"
-    );
+    let probe_hits =
+        connectome_runtime::backends::dht::iterative_lookup(&rt_c, &mut table, &probe_realm).await;
+    assert!(probe_hits.is_empty(), "unclaimed realm must name nothing");
 
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     let mut found: Vec<connectome_discovery::announce::Announce> = Vec::new();
     while std::time::Instant::now() < deadline && found.is_empty() {
-        found = connectome_runtime::backends::dht::iterative_lookup(
-            &rt_c, &mut table, &realm,
-        )
-        .await;
+        found =
+            connectome_runtime::backends::dht::iterative_lookup(&rt_c, &mut table, &realm).await;
         if found.is_empty() {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -302,8 +295,14 @@ async fn joiner_with_only_realm_id_finds_member() {
     // The claim was a hint; the pin decided: C dials A (already-live
     // session short-circuits; a fresh dial completes the pinned
     // handshake either way).
-    let outcome = rt_c.dial(&a_id, &bus).await.expect("dial by realm-found id");
-    assert!(matches!(outcome, connectome_node::dial::DialOutcome::Direct(_)));
+    let outcome = rt_c
+        .dial(&a_id, &bus)
+        .await
+        .expect("dial by realm-found id");
+    assert!(matches!(
+        outcome,
+        connectome_node::dial::DialOutcome::Direct(_)
+    ));
     let _ = (&handle_a, &handle_c, lc, a_seed);
     runtime_a.stop().await;
     runtime_b.stop().await;
@@ -312,8 +311,6 @@ async fn joiner_with_only_realm_id_finds_member() {
 
 /// The A-side Handle is unused directly in this test (the STORE filing
 /// goes through B's cache); keep a named hook so the intent survives.
-async fn handle_b_publish(
-    _handle: &connectome_runtime::runtime::Handle,
-) -> Result<(), String> {
+async fn handle_b_publish(_handle: &connectome_runtime::runtime::Handle) -> Result<(), String> {
     Ok(())
 }

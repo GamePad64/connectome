@@ -61,7 +61,7 @@ impl DiscoveryCache {
     /// `(crypto_id, sig_hash)` — a re-published identical record refreshes
     /// nothing but its rank; unsigned records (empty sig — the mDNS shape)
     /// are accepted only from `Source::Mdns` and rank below signed ones.
-    pub fn insert(&mut self, a: Announce, source: Source, now: u64) -> Result<(), CacheError> {
+    pub fn insert(&mut self, mut a: Announce, source: Source, now: u64) -> Result<(), CacheError> {
         if a.expired(now) {
             return Err(CacheError::Expired);
         }
@@ -86,12 +86,17 @@ impl DiscoveryCache {
             .get_mut(&key)
             .and_then(|slot| slot.iter_mut().find(|e| e.sig_hash == sig_hash));
         // Unsigned records (the mDNS shape) claim nothing — a claim without
-        // a signature is unfalsifiable (Review Focus 1).
+        // a signature is unfalsifiable (Review Focus 1). The strip lands on
+        // the stored record too: a forged unsigned record naming a victim's
+        // id must never surface with claims (Review fix I2).
         let realms = if a.sig.entries().is_empty() {
             Vec::new()
         } else {
             a.realms.clone()
         };
+        if a.sig.entries().is_empty() && !a.realms.is_empty() {
+            a.realms.clear();
+        }
         if let Some(existing) = existing_slot {
             existing.inserted_at = now;
             existing.source = source;
@@ -132,7 +137,9 @@ impl DiscoveryCache {
 
     /// Index a signed record's claims. Unsigned records claim nothing
     /// (Review Focus 1) — the caller strips the list for them; this is the
-    /// belt the test pins.
+    /// belt the test pins. A key already listed under a realm is not
+    /// re-pushed (duplicate listings would multiply `lookup_by_realm`
+    /// hits when several entries of one node claim the same realm).
     fn index_realms(&mut self, key: &[u8], realms: &[HashCite]) {
         if realms.is_empty() {
             return;
@@ -140,23 +147,9 @@ impl DiscoveryCache {
         for r in realms {
             let mut buf = [0u8; 66];
             let n = r.encode(&mut buf).expect("cite fits");
-            self.realm_index
-                .entry(buf[..n].to_vec())
-                .or_default()
-                .push(key.to_vec());
-        }
-    }
-
-    /// Remove a key's listings under `realms` (dedup refresh / eviction).
-    fn unindex_realms(&mut self, key: &[u8], realms: &[HashCite]) {
-        for r in realms {
-            let mut buf = [0u8; 66];
-            let n = r.encode(&mut buf).expect("cite fits");
-            if let Some(v) = self.realm_index.get_mut(&buf[..n]) {
-                v.retain(|k| k != key);
-                if v.is_empty() {
-                    self.realm_index.remove(&buf[..n]);
-                }
+            let list = self.realm_index.entry(buf[..n].to_vec()).or_default();
+            if !list.iter().any(|k| k == key) {
+                list.push(key.to_vec());
             }
         }
     }
@@ -234,7 +227,8 @@ impl DiscoveryCache {
 
     /// All live announce groups (per-ID), for PX serving. Expired entries
     /// are skipped; the order is unspecified.
-    pub fn all(&self) -> impl Iterator<Item = Vec<&Announce>> {        self.entries
+    pub fn all(&self) -> impl Iterator<Item = Vec<&Announce>> {
+        self.entries
             .values()
             .map(|v| v.iter().map(|e| &e.announce).collect::<Vec<_>>())
     }
@@ -281,7 +275,22 @@ impl DiscoveryCache {
         if v.is_empty() {
             self.entries.remove(&key);
         }
-        self.unindex_realms(&key, &removed.announce.realms);
+        // Sibling entries of the same key may still claim the removed
+        // record's realms — re-derive the listings from what survives
+        // instead of blanket-unindexing (blanket drops the sibling's
+        // listing too).
+        self.unindex_realms_all(&key);
+        let survivors = self
+            .entries
+            .get(&key)
+            .map(|slot| {
+                slot.iter()
+                    .flat_map(|e| e.announce.realms.iter().cloned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.index_realms(&key, &survivors);
+        let _ = removed;
         Some(())
     }
 }

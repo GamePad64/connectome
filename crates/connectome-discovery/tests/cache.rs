@@ -270,4 +270,67 @@ mod realms {
         }
     }
 
+    #[test]
+    fn unsigned_stored_record_carries_no_claims() {
+        // Review fix I2: the strip is not only at the index — the stored
+        // record itself must not keep claims (a forged unsigned record
+        // naming a victim's id + realm must never surface by realm).
+        let mut c = DiscoveryCache::new(64);
+        let now = 1_700_000_000;
+        let mut a = signed_claiming("127.0.0.1:7400", now, vec![realm(9)]);
+        a.sig = announce::empty_sig();
+        c.insert(a, Source::Mdns, now).unwrap();
+        // The victim's real signed announce arrives.
+        let victim = signed_claiming("127.0.0.1:7400", now + 5, vec![realm(9)]);
+        c.insert(victim, Source::Dht, now + 5).unwrap();
+        for hit in c.lookup_by_realm(&realm(9)) {
+            assert!(
+                !hit.sig.entries().is_empty() || hit.realms.is_empty(),
+                "an unsigned stored record must not carry claims"
+            );
+        }
+    }
+    #[test]
+    fn evict_keeps_listing_when_sibling_of_same_key_is_evicted() {
+        // Review fix I1 (regression): same node (same key), two live rounds
+        // both claiming R — the refresh-accumulation path. The index must
+        // list the key once per record surfacing (no duplicates), and
+        // evicting one round must keep the survivor's listing.
+        let mut c = DiscoveryCache::new(2);
+        let now = 1_700_000_000u64;
+        let r = realm(1);
+        let (sk, _) = generate_keypair(&mut rng());
+        let id = crypto_id(&sk.public());
+        let round = |at: u64| {
+            let mut a = announce::Announce {
+                crypto_id: id.clone(),
+                cert_hash: id.clone(),
+                addresses: vec!["127.0.0.1:7600".parse().unwrap()],
+                relays: vec![],
+                roles: Roles::client(),
+                signed_at: at,
+                ttl_secs: 3600,
+                realms: vec![r.clone()],
+                sig: announce::empty_sig(),
+                pubkey: sk.public(),
+            };
+            a.sign(&sk);
+            a
+        };
+        c.insert(round(now), Source::Dht, now).unwrap();
+        c.insert(round(now + 10), Source::Dht, now + 10).unwrap();
+        assert_eq!(
+            c.lookup_by_realm(&r).len(),
+            2,
+            "two live rounds, each surfacing once (no duplicate listings)"
+        );
+        let bystander = signed_claiming("127.0.0.1:7601", now + 20, vec![]);
+        c.insert(bystander, Source::Dht, now + 20).unwrap();
+        assert_eq!(c.size(), 2);
+        assert_eq!(
+            c.lookup_by_realm(&r).len(),
+            1,
+            "BUG I1: survivor's listing lost"
+        );
+    }
 }

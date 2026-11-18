@@ -104,7 +104,9 @@ pub fn serve_store_realm(
 ) -> (Vec<u8>, bool) {
     let parsed = (|| -> Option<(HashCite, Announce)> {
         let arr = CBOR::try_from_data(request).ok()?.try_array().ok()?;
-        if arr.len() != 3 || u64::try_from(i64::try_from(arr[0].clone()).ok()?).ok()? != TAG_STORE_REALM {
+        if arr.len() != 3
+            || u64::try_from(i64::try_from(arr[0].clone()).ok()?).ok()? != TAG_STORE_REALM
+        {
             return None;
         }
         let realm_bytes = arr[1].try_byte_string().ok()?;
@@ -156,11 +158,7 @@ pub fn serve_find_value(request: &[u8], cache: &DiscoveryCache) -> Vec<Announce>
         // The realm keyspace: the same key space serves realm ids (plan 9,
         // spec §5). Index keys are full cite encodings, so a crypto-id key
         // and a realm key never collide.
-        hits = cache
-            .lookup_by_realm(&id)
-            .into_iter()
-            .cloned()
-            .collect();
+        hits = cache.lookup_by_realm(&id).into_iter().cloned().collect();
     }
     hits
 }
