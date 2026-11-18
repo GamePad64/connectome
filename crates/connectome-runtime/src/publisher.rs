@@ -148,6 +148,7 @@ pub async fn publish_task(
     mut stop_rx: watch::Receiver<bool>,
     alive: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
+    #![allow(clippy::too_many_arguments)] // one record's full state; plan 9 threading
     let guard = crate::runtime::TaskGuard::new(std::sync::Arc::clone(&alive));
     let _guard = guard;
     let period = std::time::Duration::from_secs(refresh_period_secs(ttl_secs));
