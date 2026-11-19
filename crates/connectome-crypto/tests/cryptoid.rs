@@ -76,12 +76,13 @@ fn sha512_cite_textforms() -> (String, String) {
 }
 
 #[test]
-fn from_hex_pins_length_against_sha512_cite() {
+fn from_hex_accepts_table_listed_sha512_cite() {
+    // Supersedes from_hex_pins_length_against_sha512_cite (families plan
+    // Task 1): the door is table-driven — a full 132-char SHA-512 cite
+    // parses now; a truncated one still refuses.
     let (hex, _) = sha512_cite_textforms();
-    assert_eq!(
-        from_hex(&hex).unwrap_err(),
-        CodecError::InvalidInput, // the pin fires; the hex itself would decode
-    );
+    assert!(from_hex(&hex).is_ok(), "table-listed length parses");
+    assert!(from_hex(&hex[..68]).is_err(), "truncated cite refuses");
 }
 
 #[test]

@@ -1,10 +1,13 @@
 //! The crypto-ID: SHA-256 over the domain-separated composite public key.
 //! The one name a node has — dial address, gossip subject, relay name.
 
-use crate::hashcite::HashCite;
+use crate::hashcite::{self, HashCite};
+use crate::registry::CiteValue;
 #[cfg(feature = "alloc")]
 use crate::registry::CodecError;
 use crate::signature::{CompositePublicKey, ED_PK, MLDSA_PK};
+#[cfg(feature = "alloc")]
+use alloc::vec;
 use sha2::{Digest, Sha256};
 
 pub const CRYPTOID_DOMAIN: &[u8] = b"connectome-cryptoid-v1";
@@ -21,10 +24,12 @@ pub fn crypto_id(pk: &CompositePublicKey) -> HashCite {
 }
 
 #[cfg(feature = "alloc")]
-fn wire_triple(id: &HashCite) -> [u8; 34] {
-    let mut out = [0u8; 34];
-    id.encode(&mut out)
-        .expect("34 bytes suffice for a SHA-256 cite");
+fn wire_triple(id: &HashCite) -> alloc::vec::Vec<u8> {
+    // Table-driven size (families plan Task 1): the cite's own
+    // encoded_len is the only authority — no fixed [0u8; 34].
+    let mut out = vec![0u8; 130];
+    let n = id.encode(&mut out).expect("max cite fits 130");
+    out.truncate(n);
     out
 }
 
@@ -37,13 +42,24 @@ pub fn to_hex(id: &HashCite) -> alloc::string::String {
 /// longer valid hex string (e.g. a 66-byte SHA-512 cite) must not parse.
 #[cfg(feature = "alloc")]
 pub fn from_hex(s: &str) -> Result<HashCite, CodecError> {
-    if s.len() != 68 {
-        return Err(CodecError::InvalidInput);
-    }
+    // Table-driven (families plan Task 1): the cite's total hex length
+    // follows its algorithm's table row — 68 for a 34-byte cite, 132
+    // for a 66-byte one. Any table-listed length parses.
     let bytes = data_encoding::HEXLOWER
         .decode(s.as_bytes())
         .map_err(|_| CodecError::InvalidInput)?;
-    HashCite::decode(&bytes).map(|(id, _)| id)
+    let (id, consumed) = HashCite::decode(&bytes).map_err(|_| CodecError::InvalidInput)?;
+    if consumed != bytes.len() {
+        return Err(CodecError::InvalidInput);
+    }
+    // The hex length must match the table for this cite (no trailing
+    // junk accepted under a valid prefix).
+    let alg = id.alg();
+    let CiteValue::Int(v) = alg.value;
+    match hashcite::encoded_len(&(alg.registry, v)) {
+        Some(n) if n == bytes.len() => Ok(id),
+        _ => Err(CodecError::InvalidInput),
+    }
 }
 
 #[cfg(feature = "alloc")]
