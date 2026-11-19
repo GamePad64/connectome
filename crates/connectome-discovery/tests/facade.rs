@@ -40,7 +40,14 @@ fn facade_merges_and_ranks() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     a.sign(&sk);
 

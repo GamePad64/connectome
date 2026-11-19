@@ -47,7 +47,11 @@ fn signed_announce(secret: &CompositeSecretKey) -> Announce {
         ttl_secs: 600,
         realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
-        pubkey: secret.public(),
+        pubkey_family: 0,
+        pubkey_bytes: {
+            let pk = secret.public();
+            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+        },
     };
     a.sign(secret);
     a

@@ -41,7 +41,11 @@ fn cache_persists_and_reloads_offline() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     a.sign(&sk);
     cache.insert(a, Source::Dht, now).unwrap();

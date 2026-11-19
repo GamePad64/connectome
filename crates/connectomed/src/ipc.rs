@@ -391,7 +391,11 @@ pub fn publish_local_announce(
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: rt.profile.secret.public(),
+        pubkey_family: 0,
+        pubkey_bytes: {
+            let pk = rt.profile.secret.public();
+            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+        },
     };
     ann.sign(&rt.profile.secret);
     rt.profile

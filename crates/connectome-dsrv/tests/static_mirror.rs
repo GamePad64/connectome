@@ -131,7 +131,11 @@ async fn dsrv_client_reads_static_mirror() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     a.sign(&sk);
 
@@ -149,7 +153,11 @@ async fn dsrv_client_reads_static_mirror() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk2.public(),
+        pubkey_family: 0,
+        pubkey_bytes: {
+            let pk = sk2.public();
+            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+        },
     };
     b.sign(&sk2);
     let mut tampered = b.encode();
@@ -214,7 +222,11 @@ async fn dsrv_client_put_non_2xx_is_err() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     a.sign(&sk);
 

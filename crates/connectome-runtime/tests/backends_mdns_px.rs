@@ -127,7 +127,11 @@ async fn px_task_full_exchanges_over_session() {
             ttl_secs: 3600,
             realms: vec![],
             sig: connectome_discovery::announce::empty_sig(),
-            pubkey: b.profile.secret.public(),
+            pubkey_family: 0,
+            pubkey_bytes: {
+                let pk = b.profile.secret.public();
+                pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            },
         };
         t.sign(&b.profile.secret);
         t
@@ -226,7 +230,11 @@ async fn px_request_only_still_requests() {
             ttl_secs: 3600,
             realms: vec![],
             sig: connectome_discovery::announce::empty_sig(),
-            pubkey: b.profile.secret.public(),
+            pubkey_family: 0,
+            pubkey_bytes: {
+                let pk = b.profile.secret.public();
+                pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            },
         };
         t.sign(&b.profile.secret);
         t
@@ -335,7 +343,11 @@ async fn px_exchange_refuses_forged_reply() {
             ttl_secs: 3600,
             realms: vec![],
             sig: connectome_discovery::announce::empty_sig(),
-            pubkey: b.profile.secret.public(),
+            pubkey_family: 0,
+            pubkey_bytes: {
+                let pk = b.profile.secret.public();
+                pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            },
         };
         t.sign(&b.profile.secret);
         t

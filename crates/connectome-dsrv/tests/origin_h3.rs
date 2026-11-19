@@ -274,7 +274,11 @@ async fn cache_control_on_200_and_404() {
         ttl_secs: 3600,
         realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     a.sign(&sk);
     let (status, _) =

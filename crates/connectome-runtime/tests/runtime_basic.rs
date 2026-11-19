@@ -39,7 +39,11 @@ fn own_record(rt: &ProfileRuntime) -> Announce {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: rt.profile.secret.public(),
+        pubkey_family: 0,
+        pubkey_bytes: {
+            let pk = rt.profile.secret.public();
+            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+        },
     };
     a.sign(&rt.profile.secret);
     a
@@ -332,7 +336,11 @@ async fn set_policy_gates_admission() {
         ttl_secs: 600,
         realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
-        pubkey: foreign_sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: {
+            let pk = foreign_sk.public();
+            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+        },
     };
     a.sign(&foreign_sk);
     let err = handle

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+gost = ["connectome-crypto/gost"]
+
 [dependencies]
 connectome-crypto = { path = "../connectome-crypto" }
 connectome-frame = { path = "../connectome-frame" }

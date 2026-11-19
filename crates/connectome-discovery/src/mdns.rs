@@ -13,7 +13,7 @@ use crate::Source;
 use crate::announce::{self, Announce};
 use crate::roles::Roles;
 use connectome_crypto::hashcite::HashCite;
-use connectome_crypto::signature::{CompositePublicKey, ED_PK, MLDSA_PK};
+use connectome_crypto::signature::{ED_PK, MLDSA_PK};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -80,11 +80,11 @@ pub fn local_announce(
         realms: vec![],
         sig: announce::empty_sig(),
         // Placeholder: mDNS does not carry the composite pubkey. The
-        // handshake pin is the real authentication step.
-        pubkey: CompositePublicKey {
-            ed: [0u8; ED_PK],
-            mldsa: [0u8; MLDSA_PK],
-        },
+        // handshake pin is the real authentication step. Family 0
+        // (PqV1) with zeroed key bytes — the cache's binding check
+        // refuses claims on unsigned records anyway (Review Focus 1).
+        pubkey_family: 0,
+        pubkey_bytes: vec![0u8; ED_PK + MLDSA_PK],
     }
 }
 

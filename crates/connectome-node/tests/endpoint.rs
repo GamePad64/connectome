@@ -107,7 +107,11 @@ async fn dial_failed_demotes_only_named_source() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     dht.sign(&sk);
     let mut dsrv = announce::Announce {
@@ -120,7 +124,11 @@ async fn dial_failed_demotes_only_named_source() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     dsrv.sign(&sk);
     {

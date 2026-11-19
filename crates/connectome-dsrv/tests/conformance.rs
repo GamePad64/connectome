@@ -62,7 +62,11 @@ fn signed_record(addr: &str, signed_at: u64) -> announce::Announce {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     a.sign(&sk);
     a
@@ -97,7 +101,11 @@ fn pin_unsigned_announce_refused() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     let mut store = Store::new(64);
     assert!(matches!(
@@ -135,7 +143,11 @@ fn pin_stale_not_overwritten() {
             ttl_secs: 3600,
             realms: vec![],
             sig: announce::empty_sig(),
-            pubkey: sk.public(),
+            pubkey_family: 0,
+        pubkey_bytes: sk.public().ed.to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
         };
         a.sign(&sk);
         a
@@ -230,7 +242,11 @@ fn capacity_full_store_returns_503() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk1.public(),
+        pubkey_family: 0,
+        pubkey_bytes: {
+            let pk = sk1.public();
+            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+        },
     };
     a1.sign(&sk1);
     let key1 = to_hex(&id1);

@@ -25,7 +25,14 @@ fn signed_fresh(addr: &str) -> announce::Announce {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     a.sign(&sk);
     a
@@ -86,7 +93,14 @@ fn expired_rejected() {
         ttl_secs: 3600,
         realms: vec![],
         sig: announce::empty_sig(),
-        pubkey: sk.public(),
+        pubkey_family: 0,
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
+            .into_iter()
+            .chain(sk.public().mldsa.iter().copied())
+            .collect(),
     };
     old.sign(&sk);
     let reply = dsrv::handle_request(&dsrv::encode_put(&old), &mut cache, 1_700_000_100);
