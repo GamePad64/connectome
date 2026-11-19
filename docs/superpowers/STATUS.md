@@ -21,8 +21,12 @@ source of truth for what is still open.**
 | **7 dial + wiring** | 2026-10-24 | `d093921` dial; `0049bd1` dial_via; `4832439` relay role; `b147b5f` PX; `bc52b27` IPC dial/announce |
 | **8 discovery runtime** | 2026-11-09 | `1915866` dsrv pure core; `be4a3bc` h3 origin; `620745c` HTTP/1.1 origin; `1f4327b` DsrvClient; `b629c61` runtime skeleton; `f586189` publisher; `ab33485` mDNS+PX backends; `9a82871` FIND_NODE; `f4a6dd4` DHT overlay; `592c8fa` NAT driver; `6776c30` IPC + attach client; `97e5cde` connectomed thin shell; `39b0a32` final-review fixes. New crates `connectome-runtime` (embed/attach/auto, mDNS+PX+DHT+NAT+publish backends, one stop word, cache persistence) + `connectome-dsrv` (verify-before-store contract core, h3 + HTTP/1.1 origins, hclient client); connectomed thin shell (`[discovery]` config, origin role, ad-hoc announce/mDNS/PX blocks deleted) |
 
-**Workspace gates (verified 2026-11-15):** `cargo test --workspace` **274 passed**;
-leaf `no_std` builds; clippy `-D warnings` green.
+| **9 realms** | 2026-11-18 | `761e916`..`05c4b52` Announce.realms wire break (10-element), cache realm index, realm STORE (TAG 5), `RuntimeConfig.realms`, joiner-by-realm e2e; review fixes: sibling-eviction listing, unsigned-claims strip |
+| **10 families** | 2026-11-20 | `8ea93fd`..`e97248b` cite profile table + `FamilyTag` + `encoded_len` (table = only length authority); `required_entries(family)`; GOST R 34.10-2012-256 keys/signatures (RFC 7091, paramSetA, `crypto-bigint`) + `"gost1"` seedfile (feature `gost`); `CryptoId::Gost2012` + bind-proof family dispatch (enclave refusals, mutation-pinned); Announce v3 (11-element, family-tagged pubkey, bind_check at decode); dsrv path keys table-driven. **Spec arithmetic correction**: Gost2012 cite = 36 B / 72 hex (TLS 0xC103 zigzag = 3-byte varint), not the table's 34/68 |
+
+**Workspace gates (verified 2026-11-20):** default `cargo test --workspace` **302 passed**;
+gost suites (`--features …/gost` across crypto/session/discovery) **123 passed**;
+leaf `no_std` builds; clippy `-D warnings` green in both feature modes.
 
 ## Open — next
 
