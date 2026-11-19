@@ -235,7 +235,10 @@ fn signed_record(sk: &connectome_crypto::signature::CompositeSecretKey, ttl: u32
         realms: vec![],
         sig: announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),

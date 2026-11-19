@@ -275,7 +275,10 @@ async fn cache_control_on_200_and_404() {
         realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),

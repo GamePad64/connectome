@@ -225,7 +225,10 @@ async fn well_known_and_cache_control_headers() {
         realms: vec![],
         sig: connectome_discovery::announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),

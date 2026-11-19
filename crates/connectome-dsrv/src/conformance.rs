@@ -58,7 +58,10 @@ fn signed(sk: &CompositeSecretKey, signed_at: u64, ttl: u32, addr: &str) -> Anno
         realms: vec![],
         sig: announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),

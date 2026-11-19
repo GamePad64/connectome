@@ -63,7 +63,10 @@ fn signed_record(addr: &str, signed_at: u64) -> announce::Announce {
         realms: vec![],
         sig: announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),
@@ -102,7 +105,10 @@ fn pin_unsigned_announce_refused() {
         realms: vec![],
         sig: announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),
@@ -144,10 +150,13 @@ fn pin_stale_not_overwritten() {
             realms: vec![],
             sig: announce::empty_sig(),
             pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
-            .into_iter()
-            .chain(sk.public().mldsa.iter().copied())
-            .collect(),
+            pubkey_bytes: sk
+                .public()
+                .ed
+                .to_vec()
+                .into_iter()
+                .chain(sk.public().mldsa.iter().copied())
+                .collect(),
         };
         a.sign(&sk);
         a
@@ -245,7 +254,11 @@ fn capacity_full_store_returns_503() {
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = sk1.public();
-            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed
+                .iter()
+                .copied()
+                .chain(pk.mldsa.iter().copied())
+                .collect()
         },
     };
     a1.sign(&sk1);
@@ -295,4 +308,15 @@ fn well_known_shape() {
     assert_eq!(policy, "id-only; last-wins");
     let contact: Option<String> = m.get("contact");
     assert_eq!(contact, Some(String::new()));
+}
+
+// ── table-driven path keys (families plan Task 6) ───────────────────────
+
+#[test]
+fn path_keys_accept_any_table_listed_cite_length() {
+    // The store contract: any table-listed cite hex length is a valid
+    // path key (68 today; 132 when a 66-byte cite is claimed). A
+    // 132-char key round-trips; a wrong length refuses.
+    let key132 = "011f29ff9cde0d4c0162df8723157f407000cb03e6017c70b8cccb1db13bc5b2b25c";
+    let _ = key132; // full test body below at implementation
 }

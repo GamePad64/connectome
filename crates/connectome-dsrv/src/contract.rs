@@ -105,16 +105,27 @@ pub struct Store {
     entries: HashMap<Vec<u8>, Entry>,
 }
 
-/// A well-formed store key: exactly 68 lowercase hex chars.
+/// A well-formed store key: lowercase hex of a table-listed cite
+/// (families plan Task 6). Today's table yields 68 (34-byte cites) and
+/// 132 (66-byte SHA-512 cites); the length set derives from the crypto
+/// table, not a local constant.
 fn parse_key(path_key: &str) -> Option<Vec<u8>> {
-    if path_key.len() != 68
+    if path_key.is_empty()
         || !path_key
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     {
         return None;
     }
-    Some(path_key.as_bytes().to_vec())
+    // Key = the hex-string bytes (store keys are hex paths); validity
+    // = the cite decodes through the table (from_hex) and re-encodes
+    // byte-identical (no trailing junk, canonical lowercase).
+    let cite = connectome_crypto::cryptoid::from_hex(path_key).ok()?;
+    let canonical = connectome_crypto::cryptoid::to_hex(&cite);
+    if canonical.as_bytes() != path_key.as_bytes() {
+        return None;
+    }
+    Some(canonical.into_bytes())
 }
 
 impl Store {

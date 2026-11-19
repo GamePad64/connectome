@@ -132,7 +132,10 @@ async fn dsrv_client_reads_static_mirror() {
         realms: vec![],
         sig: announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),
@@ -156,7 +159,11 @@ async fn dsrv_client_reads_static_mirror() {
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = sk2.public();
-            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed
+                .to_vec()
+                .into_iter()
+                .chain(pk.mldsa.iter().copied())
+                .collect()
         },
     };
     b.sign(&sk2);
@@ -223,7 +230,10 @@ async fn dsrv_client_put_non_2xx_is_err() {
         realms: vec![],
         sig: announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),
