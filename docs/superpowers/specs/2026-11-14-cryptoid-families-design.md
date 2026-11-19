@@ -31,7 +31,14 @@ A **family** is a profile marker binding three facts:
 | Family | Keys | Name hash | ID cite | Triple | Hex |
 |---|---|---|---|---|---|
 | `PqV1` (existing, default) | Ed25519 + ML-DSA-65 | SHA-256 | `(COSE, -16, 32B)` | 34 B | 68 |
-| `Gost2012` (new, feature `gost`) | GOST R 34.10-2012-256 | Streebog-256 | `(TLS, 0xC103, 32B)` | 34 B | 68 |
+| `Gost2012` (new, feature `gost`) | GOST R 34.10-2012-256 | Streebog-256 | `(TLS, 0xC103, 32B)` | 36 B | 72 |
+
+*(Correction 2026-11-20, post-implementation: the original table said
+34 B / 68 hex for Gost2012 — wrong arithmetic. The TLS value 0xC103
+zigzags to `0x18206`, a **3-byte** LEB128 varint, so the cite is
+`1 + 3 + 32 = 36` bytes / 72 hex chars. The wire cite form is
+unchanged; only this table's arithmetic was fixed. mDNS label =
+58 base32 chars, still within the 63-byte DNS limit.)*
 
 The Streebog cite follows the §11.1 suite-id law: Streebog, Kuznyechik,
 Magma and MGM have no standalone IANA identifiers — GOST lives in the
@@ -101,10 +108,12 @@ fixed sizes and ask the table.
   fixed size is part of a contract; general doors take any family.
 - **dsrv path key** `/v1/kv/<hexN>`: servers accept any table-listed
   length, distinguishing by hex-char count; the today-shipped contract
-  remains hex68 (both current families fit). The mDNS label form is
-  defined only for cites whose base32 fits the 63-byte DNS label limit
-  (34-byte cites do: 55 chars); longer families are PX/dsrv/DHT-only —
-  no mDNS announce. These two rules are stated now so the first long
+  is hex68 for PqV1 and hex72 for Gost2012 (the earlier "both current
+  families fit hex68" repeated the arithmetic error above). The mDNS
+  label form is defined only for cites whose base32 fits the 63-byte
+  DNS label limit (PqV1: 55 chars; Gost2012: 58 chars — both fit; a
+  66-byte cite's 106 does not). Families whose labels exceed the limit
+  are PX/dsrv/DHT-only — no mDNS announce. These two rules are stated now so the first long
   family lands without a wire-format debate.
 - **IPC**: `connectomectl dial <hex>` parses any table-listed length;
   replies stay family-blind strings.
@@ -195,7 +204,7 @@ principle. **IPC**: no new fields.
    (same key bytes «in the wrong family» produce different IDs — the
    domain separator works); hex doors accept exactly table-listed
    lengths; unknown cite → `UnknownAlgorithm`.
-2. **hashcite**: the GOST table row encodes 34 B / decodes with family;
+2. **hashcite**: the GOST table row encodes 36 B / decodes with family;
    the SHA-512 row proves the 66-byte path end-to-end (encode, decode,
    consume == len).
 3. **session/bind** (feature `gost`): Gost2012 prove→accept; mutation
