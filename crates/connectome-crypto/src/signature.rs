@@ -113,14 +113,25 @@ impl SignatureList {
             let registry = RegistryTag::from_byte(*buf.get(pos).ok_or(CodecError::Truncated)?)?;
             pos += 1;
             let cose = unzigzag(get_leb128(buf, &mut pos)?);
-            if registry != RegistryTag::CoseAlg || (cose != ED25519_COSE && cose != MLDSA65_COSE) {
-                return Err(CodecError::UnknownAlgorithm(registry as u8, cose));
-            }
-            let expected = if cose == ED25519_COSE {
-                ED_SIG
-            } else {
-                MLDSA_SIG
-            };
+            // Signature-algorithm table (families plan T4): known cites
+            // with their fixed signature lengths. Decode accepts any
+            // listed cite; the family law checks exact membership at
+            // verify (required_entries).
+            const SIG_ALGS: &[(RegistryTag, i64, usize)] = &[
+                (RegistryTag::CoseAlg, ED25519_COSE, ED_SIG),
+                (RegistryTag::CoseAlg, MLDSA65_COSE, MLDSA_SIG),
+                #[cfg(feature = "gost")]
+                (
+                    RegistryTag::Tls,
+                    crate::gost::SIG_GOST2012_256_SET_A as i64,
+                    64,
+                ),
+            ];
+            let expected = SIG_ALGS
+                .iter()
+                .find(|(r, v, _)| *r == registry && *v == cose)
+                .map(|(_, _, len)| *len)
+                .ok_or(CodecError::UnknownAlgorithm(registry as u8, cose))?;
             // Wrong-length material is rejected at decode, never forwarded
             // (the profile pins one length per algorithm).
             let sig_len = u16::from_be_bytes(
@@ -246,6 +257,35 @@ pub fn generate_keypair(
 /// (families plan Task 2 / spec §4): PqV1 = both composite halves;
 /// Gost2012 = the RFC 9367 SignatureScheme 0x0709 (cfg `gost`). The
 /// policy lives here so every verifier consults one table.
+/// Build a SignatureList for `family` over the raw signature bytes
+/// (families plan T4): single-entry families (Gost2012) construct here;
+/// PqV1 goes through `CompositeSecretKey::sign` (two entries). Returns
+/// None if the byte length exceeds MAX_SIG or the family is composite.
+#[cfg(feature = "gost")]
+pub fn list_for_family(family: FamilyTag, cite: AlgCite, sig: &[u8]) -> Option<SignatureList> {
+    let mut entries: [SigEntry; MAX_ENTRIES] = [(
+        AlgCite {
+            registry: RegistryTag::CoseAlg,
+            value: CiteValue::Int(0),
+        },
+        [0; MAX_SIG],
+        0,
+    ); MAX_ENTRIES];
+    match family {
+        FamilyTag::PqV1 | FamilyTag::CiteOnly => None, // composite path only
+        #[cfg(feature = "gost")]
+        FamilyTag::Gost2012 => {
+            if sig.len() > MAX_SIG {
+                return None;
+            }
+            entries[0].0 = cite;
+            entries[0].1[..sig.len()].copy_from_slice(sig);
+            entries[0].2 = sig.len() as u16;
+            Some(SignatureList::from_parts(entries, 1))
+        }
+    }
+}
+
 /// The required entries into a fixed buffer (no_std: no alloc here).
 /// Returns the slice and its length.
 pub fn required_entries_into(family: FamilyTag, out: &mut [Option<AlgCite>; 2]) -> usize {

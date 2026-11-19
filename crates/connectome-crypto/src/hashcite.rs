@@ -164,18 +164,23 @@ impl HashCite {
         let registry = RegistryTag::from_byte(*buf.first().ok_or(CodecError::Truncated)?)?;
         let mut pos = 1usize;
         let v = unzigzag(get_leb128(buf, &mut pos)?);
-        let len =
-            profile_len(registry, v).ok_or(CodecError::UnknownAlgorithm(registry as u8, v))?;
+        let row =
+            profile_row(registry, v).ok_or(CodecError::UnknownAlgorithm(registry as u8, v))?;
+        let len = row.len;
         let src = buf.get(pos..pos + len).ok_or(CodecError::Truncated)?;
-        let cite = if len == 32 {
-            let mut d = [0u8; 32];
-            d.copy_from_slice(src);
-            Self::new_sha256(&d)
-        } else {
-            let mut d = [0u8; 64];
-            d.copy_from_slice(src);
-            Self::new_sha512(&d)
+        // The decoded cite carries the ROW's algorithm — two families of
+        // equal digest length (PqV1/SHA-256 and Gost2012/TLS-0xC103) are
+        // distinct cites; keying the shell by digest length collapsed
+        // them (the families-T4 bug this replaces).
+        let mut cite = Self {
+            alg: AlgCite {
+                registry: row.registry,
+                value: CiteValue::Int(row.value),
+            },
+            digest: [0u8; MAX_DIGEST],
+            len: len as u8,
         };
+        cite.digest[..len].copy_from_slice(src);
         pos += len;
         Ok((cite, pos))
     }

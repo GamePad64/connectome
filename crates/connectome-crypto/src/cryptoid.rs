@@ -1,7 +1,7 @@
 //! The crypto-ID: SHA-256 over the domain-separated composite public key.
 //! The one name a node has — dial address, gossip subject, relay name.
 
-use crate::hashcite::{self, HashCite};
+use crate::hashcite::{self, FamilyTag, HashCite};
 use crate::registry::CiteValue;
 #[cfg(feature = "alloc")]
 use crate::registry::CodecError;
@@ -78,4 +78,65 @@ pub fn from_base32_mdns(s: &str) -> Result<HashCite, CodecError> {
         .decode(s.as_bytes())
         .map_err(|_| CodecError::InvalidInput)?;
     HashCite::decode(&bytes).map(|(id, _)| id)
+}
+
+// ── CryptoId: the family-generic identity (families plan Task 4) ────────
+
+/// The family-tagged identity. The discriminator is the cite inside the
+/// HashCite (COSE −16 vs TLS 0xC103) — no family tag byte on the wire
+/// (spec §3.0); key types stay concrete per family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CryptoId {
+    /// The composite PQ identity (today's default; pds/meshveil ride it).
+    PqV1(HashCite),
+    /// GOST R 34.10-2012-256 identity (feature `gost`).
+    #[cfg(feature = "gost")]
+    Gost2012(HashCite),
+}
+
+impl CryptoId {
+    pub fn family(&self) -> FamilyTag {
+        match self {
+            CryptoId::PqV1(_) => FamilyTag::PqV1,
+            #[cfg(feature = "gost")]
+            CryptoId::Gost2012(_) => FamilyTag::Gost2012,
+        }
+    }
+
+    pub fn cite(&self) -> &HashCite {
+        match self {
+            CryptoId::PqV1(c) => c,
+            #[cfg(feature = "gost")]
+            CryptoId::Gost2012(c) => c,
+        }
+    }
+}
+
+/// The Gost2012 crypto-ID: Streebog-256 over the 64 key bytes, cite
+/// `(TLS, 0xC103)` — the suite id names Streebog-256 as its KDF hash
+/// (spec §2's one-citation law). Wire size: 36 bytes (the TLS value
+/// zigzags to a 3-byte varint) — the spec table's "34 B" row was wrong
+/// on arithmetic; the table-driven code is the truth.
+#[cfg(feature = "gost")]
+pub fn gost_id(pk: &crate::gost::GostPublicKey) -> HashCite {
+    use crate::gost::{SUITE_KUZNYECHIK_MGM_L, streebog256, suite_cite};
+    let digest = streebog256(&pk.0);
+    let alg = suite_cite(SUITE_KUZNYECHIK_MGM_L);
+    cite_from_parts(alg, &digest)
+}
+
+#[cfg(feature = "gost")]
+fn cite_from_parts(alg: crate::registry::AlgCite, digest32: &[u8; 32]) -> HashCite {
+    // Assemble the wire form and decode through the table (single
+    // source of truth validates the shape).
+    let mut buf = alloc::vec![0u8; 66];
+    buf[0] = alg.registry as u8;
+    let CiteValue::Int(v) = alg.value;
+    let mut pos = 1usize;
+    crate::registry::put_leb128(crate::registry::zigzag(v), &mut buf, &mut pos)
+        .expect("66-byte buffer fits");
+    buf[pos..pos + 32].copy_from_slice(digest32);
+    pos += 32;
+    let (cite, _) = HashCite::decode(&buf[..pos]).expect("table-listed cite");
+    cite
 }

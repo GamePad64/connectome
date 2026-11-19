@@ -326,6 +326,13 @@ pub fn sign(sk: &GostSecretKey, msg: &[u8], rng: &mut impl rand_core::CryptoRng)
     }
 }
 
+/// Sign with OS randomness directly (no RNG trait plumbing) — the
+/// session layer has no rand_core-0.9-compatible source of its own.
+pub fn sign_os(sk: &GostSecretKey, msg: &[u8]) -> [u8; 64] {
+    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+    sign(sk, msg, &mut rng)
+}
+
 /// RFC 7091 §6.2: r,s ∈ [1,q−1]; e as in sign; v = e⁻¹ mod q;
 /// z1 = s·v, z2 = −r·v mod q; C = z1·P + z2·Q; valid iff x_C mod q = r.
 pub fn verify(pk: &GostPublicKey, msg: &[u8], sig: &[u8; 64]) -> bool {
