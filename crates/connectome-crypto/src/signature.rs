@@ -11,6 +11,7 @@
 //! invariant rules out. The wire contract (pk 32/1952, sig 64/3309,
 //! COSE -19/-49) is independent of that choice.
 
+use crate::hashcite::FamilyTag;
 use crate::registry::{
     AlgCite, CiteValue, CodecError, RegistryTag, get_leb128, put_leb128, unzigzag, zigzag,
 };
@@ -241,6 +242,30 @@ pub fn generate_keypair(
 
 /// Valid iff EVERY entry verifies against this key. Extra, missing, or
 /// unknown entries all fail — composite is "both", never "either".
+/// The signature entries a family's proofs must carry, in order
+/// (families plan Task 2 / spec §4): PqV1 = both composite halves;
+/// Gost2012 = the RFC 9367 SignatureScheme 0x0709 (cfg `gost`). The
+/// policy lives here so every verifier consults one table.
+pub fn required_entries(family: FamilyTag) -> &'static [AlgCite] {
+    match family {
+        FamilyTag::PqV1 => &[
+            AlgCite {
+                registry: RegistryTag::CoseAlg,
+                value: CiteValue::Int(ED25519_COSE),
+            },
+            AlgCite {
+                registry: RegistryTag::CoseAlg,
+                value: CiteValue::Int(MLDSA65_COSE),
+            },
+        ],
+        #[cfg(feature = "gost")]
+        FamilyTag::Gost2012 => &[crate::gost::sig_scheme_cite(
+            crate::gost::SIG_GOST2012_256_SET_A,
+        )],
+        FamilyTag::CiteOnly => &[],
+    }
+}
+
 pub fn verify_list(msg: &[u8], list: &SignatureList, pk: &CompositePublicKey) -> bool {
     let ed_vk = match ed25519_dalek::VerifyingKey::from_bytes(&pk.ed) {
         Ok(vk) => vk,
