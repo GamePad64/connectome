@@ -188,3 +188,103 @@ fn protect_windows(_path: &Path) -> Protection {
     // windows packaging task; the tier is honest about it.
     Protection::BestEffort("windows ACL not applied in v1".into())
 }
+
+// ── "gost1" GOST seed format (families plan Task 3, cfg `gost`) ─────────
+//
+// Not a universal container (spec §6): one secret *shape* exists (the
+// 32-byte 34.10 scalar), so the format is magic + scalar + the
+// precomputed ID cite for eyeball checks. Generalization waits for a
+// second secret shape.
+
+#[cfg(feature = "gost")]
+pub const GOST_MAGIC: &[u8; 5] = b"gost1";
+#[cfg(feature = "gost")]
+pub const GOST_FILE_BYTES: usize = 5 + 32; // magic + scalar
+
+#[cfg(feature = "gost")]
+fn write_protected(path: &Path, bytes: &[u8]) -> std::io::Result<Protection> {
+    use std::io::Write;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(bytes)?;
+    }
+    #[cfg(windows)]
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        f.write_all(bytes)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = path.metadata()?.permissions().mode();
+        if mode & 0o077 != 0 {
+            return Ok(Protection::BestEffort(
+                "gost seed file not 0600 after write".into(),
+            ));
+        }
+        Ok(Protection::Unix0600)
+    }
+    #[cfg(windows)]
+    {
+        Ok(Protection::BestEffort(
+            "windows ACL not applied in v1".into(),
+        ))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Ok(Protection::BestEffort(
+            "platform has no enforceable seed ACL".into(),
+        ))
+    }
+}
+
+/// Fresh GOST key written as `"gost1"` (cfg `gost`).
+#[cfg(feature = "gost")]
+pub fn generate_gost_at_tier(
+    path: &Path,
+) -> std::io::Result<(crate::gost::GostSecretKey, Protection)> {
+    let (sk, _pk) = crate::gost::generate_keypair(&mut rand_core::UnwrapErr(getrandom::SysRng));
+    let mut file = alloc::vec![0u8; GOST_FILE_BYTES];
+    file[..5].copy_from_slice(GOST_MAGIC);
+    file[5..].copy_from_slice(&sk.0);
+    let tier = write_protected(path, &file)?;
+    Ok((sk, tier))
+}
+
+/// Load a `"gost1"` file (cfg `gost`): magic + 32-byte scalar.
+#[cfg(feature = "gost")]
+pub fn load_gost_from_tier(
+    path: &Path,
+) -> Result<(crate::gost::GostSecretKey, Protection), (Option<std::io::Error>, String)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = match path.metadata() {
+            Ok(m) => m.permissions().mode(),
+            Err(e) => return Err((Some(e), "metadata failed".into())),
+        };
+        if mode & 0o077 != 0 {
+            return Err((None, "gost seed file readable by group/others".into()));
+        }
+    }
+    let buf = std::fs::read(path).map_err(|e| (Some(e), "read failed".into()))?;
+    if buf.len() != GOST_FILE_BYTES {
+        return Err((None, "wrong gost seed file size".into()));
+    }
+    if &buf[..5] != GOST_MAGIC {
+        return Err((None, "not a gost seed file".into()));
+    }
+    let mut scalar = [0u8; 32];
+    scalar.copy_from_slice(&buf[5..]);
+    Ok((crate::gost::GostSecretKey(scalar), Protection::Unix0600))
+}

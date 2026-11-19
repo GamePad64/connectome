@@ -246,24 +246,46 @@ pub fn generate_keypair(
 /// (families plan Task 2 / spec §4): PqV1 = both composite halves;
 /// Gost2012 = the RFC 9367 SignatureScheme 0x0709 (cfg `gost`). The
 /// policy lives here so every verifier consults one table.
-pub fn required_entries(family: FamilyTag) -> &'static [AlgCite] {
+/// The required entries into a fixed buffer (no_std: no alloc here).
+/// Returns the slice and its length.
+pub fn required_entries_into(family: FamilyTag, out: &mut [Option<AlgCite>; 2]) -> usize {
+    let n = match family {
+        FamilyTag::PqV1 => 2,
+        FamilyTag::CiteOnly => 0,
+        #[cfg(feature = "gost")]
+        FamilyTag::Gost2012 => 1,
+    };
+    for slot in out.iter_mut() {
+        *slot = None;
+    }
     match family {
-        FamilyTag::PqV1 => &[
-            AlgCite {
+        FamilyTag::PqV1 => {
+            out[0] = Some(AlgCite {
                 registry: RegistryTag::CoseAlg,
                 value: CiteValue::Int(ED25519_COSE),
-            },
-            AlgCite {
+            });
+            out[1] = Some(AlgCite {
                 registry: RegistryTag::CoseAlg,
                 value: CiteValue::Int(MLDSA65_COSE),
-            },
-        ],
+            });
+        }
         #[cfg(feature = "gost")]
-        FamilyTag::Gost2012 => &[crate::gost::sig_scheme_cite(
-            crate::gost::SIG_GOST2012_256_SET_A,
-        )],
-        FamilyTag::CiteOnly => &[],
+        FamilyTag::Gost2012 => {
+            out[0] = Some(crate::gost::sig_scheme_cite(
+                crate::gost::SIG_GOST2012_256_SET_A,
+            ));
+        }
+        FamilyTag::CiteOnly => {}
     }
+    n
+}
+
+/// Alloc-form convenience (cfg alloc).
+#[cfg(feature = "alloc")]
+pub fn required_entries(family: FamilyTag) -> alloc::vec::Vec<AlgCite> {
+    let mut slots = [None, None];
+    let n = required_entries_into(family, &mut slots);
+    slots.into_iter().take(n).flatten().collect()
 }
 
 pub fn verify_list(msg: &[u8], list: &SignatureList, pk: &CompositePublicKey) -> bool {

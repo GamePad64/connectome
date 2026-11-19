@@ -37,7 +37,7 @@ fn a_composite_signature_satisfies_the_pqv1_policy() {
     let list = sk.sign(msg);
     let req = required_entries(FamilyTag::PqV1);
     for (entry, cite) in list.entries().iter().zip(req) {
-        assert_eq!(entry.0, *cite, "entries follow the required order");
+        assert_eq!(entry.0, cite.clone(), "entries follow the required order");
     }
     assert!(connectome_crypto::signature::verify_list(
         msg,
