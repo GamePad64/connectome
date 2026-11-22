@@ -92,51 +92,86 @@ fn main() {
         ),
     }));
 
-    // Gossip ingest loop (v1: default profile's runtime). The ingest
-    // task OWNS the GossipHandle — no locking; IPC publish requests
+    // Gossip ingest loop: one GossipHandle per profile (STATUS gap 2 —
+    // multi-profile gossip publish). Each handle owns its profile's
+    // peer set and seen-cache; a publish request routes to the handle
+    // whose profile it names and signs with that profile's key. The
+    // ingest task OWNS the handles — no locking; IPC publish requests
     // arrive via the queue and are executed inside the same task.
-    // Secret snapshot: the first profile's key signs local publishes.
-    let _gossip_task: Option<tokio::task::JoinHandle<()>> = runtimes.first().map(|(_, rt)| {
-        struct RuntimePeers(Arc<ProfileRuntime>);
-        impl PeerSource for RuntimePeers {
-            fn peers(&self) -> Vec<connectome_session::session::SessionHandle> {
-                self.0
-                    .peer_ids()
-                    .iter()
-                    .filter_map(|id| self.0.session_get(id))
-                    .collect()
-            }
+    struct RuntimePeers(Arc<ProfileRuntime>);
+    impl PeerSource for RuntimePeers {
+        fn peers(&self) -> Vec<connectome_session::session::SessionHandle> {
+            self.0
+                .peer_ids()
+                .iter()
+                .filter_map(|id| self.0.session_get(id))
+                .collect()
         }
-        let peers_src = Arc::clone(rt);
-        let rt_for_pub = Arc::clone(rt);
+    }
+    let gossip_handles: Vec<(String, GossipHandle)> = runtimes
+        .iter()
+        .map(|(name, rt)| {
+            (
+                name.clone(),
+                GossipHandle::new(
+                    Box::new(RuntimePeers(Arc::clone(rt))),
+                    GossipConfig::default(),
+                ),
+            )
+        })
+        .collect();
+    // The signing secrets, snapshotted per profile: each is an
+    // Arc'd component of its runtime's profile, cheap to clone, and
+    // alive for the daemon's whole run.
+    let secrets: Vec<(String, Arc<connectome_crypto::signature::CompositeSecretKey>)> = runtimes
+        .iter()
+        .map(|(name, rt)| {
+            (
+                name.clone(),
+                Arc::new(rt.profile.secret.clone()),
+            )
+        })
+        .collect();
+    let _gossip_task: Option<tokio::task::JoinHandle<()>> = (!gossip_handles.is_empty()).then(|| {
         let mut rx = publish_rx;
         rt_tokio.spawn(async move {
-            let mut gossip =
-                GossipHandle::new(Box::new(RuntimePeers(peers_src)), GossipConfig::default());
+            let mut handles: Vec<(String, GossipHandle)> = gossip_handles;
+            let secrets: Vec<(String, Arc<connectome_crypto::signature::CompositeSecretKey>)> =
+                secrets;
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
-                        // Ingest cycle: one framed read per live peer.
-                        let peers = gossip.peers_snapshot();
-                        for peer in peers {
-                            let _ = gossip.ingest_from(&peer).await;
+                        // Ingest cycle: one framed read per live peer,
+                        // per profile's handle.
+                        for (_, gossip) in handles.iter_mut() {
+                            let peers = gossip.peers_snapshot();
+                            for peer in peers {
+                                let _ = gossip.ingest_from(&peer).await;
+                            }
                         }
                     }
                     Some(req) = rx.recv() => {
                         let topic = connectome_gossip::topic::TopicId::from_description(
                             &req.topic, 1,
                         );
-                        // v1: the gossip handle signs with the FIRST
-                        // profile's key; requests naming other profiles
-                        // are rejected (multi-profile gossip = plan polish).
-                        if req.profile == rt_for_pub.profile.name {
-                            gossip.publish(&topic, &req.payload, &rt_for_pub.profile.secret);
-                        } else {
-                            eprintln!(
-                                "connectomed: publish for non-default profile {}",
-                                req.profile
-                            );
+                        // Route to the named profile's handle; it signs
+                        // with that profile's key (gap 2 closed).
+                        let secret = secrets
+                            .iter()
+                            .find(|(name, _)| *name == req.profile)
+                            .map(|(_, s)| Arc::clone(s));
+                        let found = handles.iter_mut().find(|(name, _)| *name == req.profile);
+                        match (found, secret) {
+                            (Some((_, gossip)), Some(secret)) => {
+                                gossip.publish(&topic, &req.payload, &secret);
+                            }
+                            _ => {
+                                eprintln!(
+                                    "connectomed: publish for unknown profile {}",
+                                    req.profile
+                                );
+                            }
                         }
                     }
                 }
