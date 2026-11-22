@@ -83,3 +83,35 @@ async fn smoke_mode_ii_stream_1mib() {
     assert_eq!(&rev, b"reverse");
     let _ = a_id;
 }
+
+/// A blackhole address (routable but unanswering) fails within the
+/// per-attempt deadline, not within quinn's full handshake timeout:
+/// STATUS gap 8 — direct dial latency on filtered paths. The deadline
+/// is the connect-time contract; a loopback refusal already fails fast,
+/// a blackhole must too.
+#[tokio::test]
+async fn a_blackhole_attempt_fails_within_the_deadline() {
+    use std::time::{Duration, Instant};
+
+    let (a, _) = generate_keypair(&mut rng());
+    let a_id = crypto_id(&a.public());
+    let client_ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    // TEST-NET blackhole: RFC 1918, no listener possible on the wire here.
+    let start = Instant::now();
+    let result = connectome_session::session::connect(
+        &client_ep,
+        a_id,
+        vec!["10.255.255.1:4433".parse().unwrap()],
+        &a,
+    )
+    .await;
+    let elapsed = start.elapsed();
+    assert!(result.is_err(), "a blackhole cannot complete a handshake");
+    // The deadline is 5 s; the transport idle timeout is 10 s. The pin
+    // must distinguish the two: a deadline cut waits ≤6 s, a full idle
+    // timeout waits ~10 s.
+    assert!(
+        elapsed <= Duration::from_secs(6),
+        "the per-attempt deadline (5 s) must cut the wait below the 10 s idle timeout: {elapsed:?}"
+    );
+}

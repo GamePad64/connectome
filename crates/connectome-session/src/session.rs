@@ -107,6 +107,12 @@ pub fn transcript(conn: &Connection) -> Result<[u8; 32], SessionError> {
     Ok(out)
 }
 
+/// How long one address's connect attempt may take before the dial loop
+/// gives up on it and moves on (STATUS gap 8). Below the transport's
+/// idle timeout on purpose: a blackhole address must not hold the dial
+/// for the full quinn wait, whatever the configured idle timeout is.
+pub const DIAL_ATTEMPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Dial `dialed_id` at one of `addrs`, run the bind-proof exchange as the
 /// initiator, return the authenticated handle.
 pub async fn connect(
@@ -117,18 +123,27 @@ pub async fn connect(
 ) -> Result<SessionHandle, SessionError> {
     let mut last = SessionError::Protocol;
     for addr in addrs {
-        let conn = match endpoint
+        // Per-attempt deadline (STATUS gap 8): a blackhole address never
+        // answers, and quinn's connect future would hang until the
+        // transport's idle timeout (~10 s) per address — the dial loop's
+        // relayed arm waited the full sum. The deadline cuts each
+        // address's wait to DIAL_ATTEMPT_DEADLINE; a timed-out attempt
+        // fails like any other and the loop moves on.
+        let connecting = endpoint
             .connect_with(
                 crate::tls::client_config_for_pin(&dialed_id),
                 addr,
                 "connectome",
             )
-            .map_err(SessionError::Dial)?
-            .await
-        {
-            Ok(c) => c,
-            Err(e) => {
+            .map_err(SessionError::Dial)?;
+        let conn = match tokio::time::timeout(DIAL_ATTEMPT_DEADLINE, connecting).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => {
                 last = SessionError::Connect(e);
+                continue;
+            }
+            Err(_) => {
+                last = SessionError::Connect(quinn::ConnectionError::TimedOut);
                 continue;
             }
         };
