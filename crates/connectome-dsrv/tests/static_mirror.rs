@@ -160,8 +160,8 @@ async fn dsrv_client_reads_static_mirror() {
         pubkey_bytes: {
             let pk = sk2.public();
             pk.ed
-                .to_vec()
-                .into_iter()
+                .iter()
+                .copied()
                 .chain(pk.mldsa.iter().copied())
                 .collect()
         },

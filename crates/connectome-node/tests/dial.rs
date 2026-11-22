@@ -54,7 +54,7 @@ fn announce_with_relays_for(
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = profile.secret.public();
-            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
         },
     };
     a.sign(&profile.secret);

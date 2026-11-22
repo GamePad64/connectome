@@ -82,7 +82,7 @@ fn daemon_builds_runtime_and_serves_discovery_ipc() {
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = rt_prof.profile.secret.public();
-            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
         },
     };
     a.sign(&rt_prof.profile.secret);

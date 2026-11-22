@@ -50,7 +50,7 @@ fn signed_announce(secret: &CompositeSecretKey) -> Announce {
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = secret.public();
-            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
         },
     };
     a.sign(secret);

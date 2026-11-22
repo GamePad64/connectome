@@ -58,7 +58,7 @@ async fn px_transfers_foreign_announce() {
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = x_sk.public();
-            pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
         },
     };
     x_ann.sign(&x_sk);

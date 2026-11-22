@@ -130,7 +130,7 @@ async fn px_task_full_exchanges_over_session() {
             pubkey_family: 0,
             pubkey_bytes: {
                 let pk = b.profile.secret.public();
-                pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+                pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
             },
         };
         t.sign(&b.profile.secret);
@@ -233,7 +233,7 @@ async fn px_request_only_still_requests() {
             pubkey_family: 0,
             pubkey_bytes: {
                 let pk = b.profile.secret.public();
-                pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+                pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
             },
         };
         t.sign(&b.profile.secret);
@@ -346,7 +346,7 @@ async fn px_exchange_refuses_forged_reply() {
             pubkey_family: 0,
             pubkey_bytes: {
                 let pk = b.profile.secret.public();
-                pk.ed.to_vec().into_iter().chain(pk.mldsa.iter().copied()).collect()
+                pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
             },
         };
         t.sign(&b.profile.secret);
