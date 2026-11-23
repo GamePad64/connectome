@@ -78,7 +78,11 @@ pub fn own_announce(
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = rt.profile.secret.public();
-            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed
+                .iter()
+                .copied()
+                .chain(pk.mldsa.iter().copied())
+                .collect()
         },
     }
 }

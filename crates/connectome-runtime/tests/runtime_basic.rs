@@ -42,7 +42,11 @@ fn own_record(rt: &ProfileRuntime) -> Announce {
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = rt.profile.secret.public();
-            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed
+                .iter()
+                .copied()
+                .chain(pk.mldsa.iter().copied())
+                .collect()
         },
     };
     a.sign(&rt.profile.secret);
@@ -339,7 +343,11 @@ async fn set_policy_gates_admission() {
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = foreign_sk.public();
-            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed
+                .iter()
+                .copied()
+                .chain(pk.mldsa.iter().copied())
+                .collect()
         },
     };
     a.sign(&foreign_sk);

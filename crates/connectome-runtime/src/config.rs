@@ -99,6 +99,9 @@ pub struct RuntimeConfig {
     /// harmless — it cures via PX/mDNS.
     pub dht: bool,
     pub nat: NatMode,
+    /// STUN servers (`host:port`) for server-reflexive address
+    /// discovery (empty = off; families/ports per RFC 8489 subset).
+    pub stun_servers: Vec<String>,
     /// Run an embedded dsrv origin (spec §7).
     pub origin: Option<DsrvOriginCfg>,
     /// Static dsrv origins to publish/lookup against (CDN fronts).
@@ -138,6 +141,7 @@ impl RuntimeConfig {
             px_responder: true,
             dht: true,
             nat: NatMode::default(),
+            stun_servers: Vec::new(),
             origin: None,
             dsrv_urls: Vec::new(),
             dsrv_client: None,

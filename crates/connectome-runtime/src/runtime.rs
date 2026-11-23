@@ -411,6 +411,19 @@ impl Runtime {
         // publisher republishes on every change); Off never spawns.
         // Overrides stay production-default here — they are a test
         // seam.
+        // STUN task (families-sibling follow-up): server-reflexive
+        // addresses join the tracker like the NAT mappings. Empty
+        // server list = off (principle 2: no mandatory infrastructure —
+        // the operator opts in by naming servers).
+        if !cfg.stun_servers.is_empty() {
+            tokio::spawn(crate::stun::stun_task(
+                cfg.stun_servers.clone(),
+                tracker_for_runtime.clone(),
+                stop_rx.clone(),
+                std::sync::Arc::clone(&live),
+            ));
+        }
+
         if cfg.nat == crate::config::NatMode::Auto {
             tokio::spawn(crate::backends::nat::nat_task(
                 crate::config::NatOverrides::default(),
