@@ -69,7 +69,11 @@ mode (embedded origin, `h3`/`http1` transports) — former gaps 1–2.
 Follow-ups the discovery spec §13 names (own specs/plans, not scoped
 here): meshveil consumption (discovery distributes doors; `peers.conf`
 and `--at` retire to bootstrap-only), gossip-announce push
-distribution, STUN server-reflexive addresses, `connectome-door:`
+distribution, STUN server-reflexive addresses (**landed 2026-11-23**,
+`7c30619`: RFC 8489 subset — Binding Request/Response, XOR-MAPPED v4,
+`RuntimeConfig.stun_servers`, probe task joins the tracker like the
+NAT driver; no MESSAGE-INTEGRITY — SR is a hint, the pin decides),
+`connectome-door:`
 unified invite format, AF_UNIX on Windows once std stabilizes (the
 moved transport seam makes it mechanical), topic keyspace via DHT,
 ESP32-C6 memory spike, GOST crypto-ID profile, UPnP driver-level e2e
