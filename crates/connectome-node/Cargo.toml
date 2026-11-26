@@ -15,7 +15,7 @@ connectome-relay = { path = "../connectome-relay" }
 dcbor.workspace = true
 tokio.workspace = true
 quinn.workspace = true
-rustls.workspace = true
+rustls = { workspace = true, features = ["aws-lc-rs"] }
 
 [dev-dependencies]
 getrandom.workspace = true
