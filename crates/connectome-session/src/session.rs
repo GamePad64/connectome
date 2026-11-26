@@ -133,7 +133,7 @@ pub async fn connect(
             .connect_with(
                 crate::tls::client_config_for_pin(&dialed_id),
                 addr,
-                "connectome",
+                &crate::tls::sni_for(&dialed_id),
             )
             .map_err(SessionError::Dial)?;
         let conn = match tokio::time::timeout(DIAL_ATTEMPT_DEADLINE, connecting).await {

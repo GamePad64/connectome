@@ -54,7 +54,7 @@ where
             // A failing dial is fine — the sends still open our mapping.
             // A succeeding one IS the punch.
             if let Ok(conn) = endpoint
-                .connect_with(config.clone(), *c, "connectome")
+                .connect_with(config.clone(), *c, &crate::tls::sni_for(&peer_id))
                 .map_err(SessionError::Dial)?
                 .await
             {

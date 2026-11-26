@@ -192,6 +192,35 @@ pub fn alpn_client_config() -> quinn::ClientConfig {
     client
 }
 
+/// SNI wire form for a target profile (spec §4 of the shared-endpoint
+/// design): 68 hex chars split into two 34-char labels plus the `.c`
+/// marker — the only code that knows the format (ECH-ready law: a
+/// future ECH encrypts this same inner SNI without touching anything
+/// else).
+pub fn sni_for(id: &connectome_crypto::hashcite::HashCite) -> String {
+    let hex = connectome_crypto::cryptoid::to_hex(id); // 68 lowercase
+    format!("{}.{}.c", &hex[..34], &hex[34..])
+}
+
+/// Inverse of [`sni_for`]: `None` for absent, non-connectome, or
+/// malformed names (fail-closed inputs are the resolver's problem).
+pub fn id_from_sni(sni: Option<&str>) -> Option<connectome_crypto::hashcite::HashCite> {
+    let sni = sni?;
+    let (a, rest) = sni.split_once('.')?;
+    let (b, c) = rest.split_once('.')?;
+    if c != "c" || a.len() != 34 || b.len() != 34 {
+        return None;
+    }
+    if !a
+        .chars()
+        .chain(b.chars())
+        .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+    {
+        return None;
+    }
+    connectome_crypto::cryptoid::from_hex(&format!("{a}{b}")).ok()
+}
+
 /// Server config presenting `secret`'s composite certificate. Client auth
 /// is at the session layer (bind proof, mode (ii)) — the TLS server cert
 /// verifier accepts structurally-valid connectome client certs only if a
@@ -240,5 +269,58 @@ mod tests {
         // keep-alive periods must fit inside the ceiling, or a live
         // session on a lossy link could trip it.
         assert!(MESH_KEEP_ALIVE * 2 <= MESH_IDLE_TIMEOUT);
+    }
+}
+
+#[cfg(test)]
+mod sni_tests {
+    use super::{id_from_sni, sni_for};
+    use connectome_crypto::hashcite::HashCite;
+
+    #[test]
+    fn sni_roundtrip_is_exact() {
+        let id = HashCite::new_sha256(&[7u8; 32]);
+        assert_eq!(id_from_sni(Some(&sni_for(&id))), Some(id));
+    }
+
+    #[test]
+    fn sni_labels_are_dns_legal() {
+        let s = sni_for(&HashCite::new_sha256(&[9u8; 32]));
+        let labels: Vec<&str> = s.split('.').collect();
+        assert_eq!(labels.len(), 3, "34+34+c");
+        assert_eq!(labels[2], "c");
+        for l in &labels[..2] {
+            assert_eq!(l.len(), 34, "label fits DNS limit 63");
+            assert!(
+                l.chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            );
+        }
+    }
+
+    #[test]
+    fn sni_randomized_roundtrip_seeded() {
+        // 256 seeded cites (no proptest dep): every id survives the pair.
+        let mut state = 0x2545F4914F6CDD1Du64;
+        for _ in 0..256 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let mut b = [0u8; 32];
+            b[..8].copy_from_slice(&state.to_le_bytes());
+            let id = HashCite::new_sha256(&b);
+            assert_eq!(id_from_sni(Some(&sni_for(&id))), Some(id), "cite {state}");
+        }
+    }
+
+    #[test]
+    fn id_from_sni_refuses_foreign_forms() {
+        assert_eq!(id_from_sni(None), None);
+        assert_eq!(id_from_sni(Some("connectome")), None); // unpinned literal
+        assert_eq!(id_from_sni(Some("deadbeef.deadbeef.c")), None); // short hex, not a cite
+        assert_eq!(id_from_sni(Some("AAAA.BBBB.c")), None); // non-hex
+        let valid = sni_for(&HashCite::new_sha256(&[1u8; 32]));
+        let upper = valid.to_uppercase();
+        assert_eq!(id_from_sni(Some(&upper)), None, "case law: lowercase only");
     }
 }
