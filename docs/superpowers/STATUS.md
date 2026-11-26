@@ -55,10 +55,11 @@ Ordered by how much they block real multi-machine use:
 1. **Shared endpoint + cert resolver** (spec §6.1; v1 trade = one endpoint per profile)
 ~~2. Multi-profile gossip publish~~ — landed 2026-11-22 (one GossipHandle per profile; publish routes to the named profile and signs with its key).
 3. **Successor records** (spec §3.5)
-4. **WebTransport / browser path** (spec §2, feature-gated post-v1)
-5. **Cross-compile CI** with aws-lc toolchains (`platforms.md`)
-6. **Windows named-pipe accept** packaging
-7. ~~Relay throughput benchmark~~ **landed 2026-11-19** (`aae1dc2`, `benches/throughput.rs`: direct ~247 MiB/s, relayed ~74 MiB/s loopback)
+4. **ECH (Encrypted Client Hello) for the shared endpoint's SNI** — gated on upstream: rustls ECH (open issue, HPKE groundwork done), quinn ECH plumbing (open tracker, low priority), plus an ECHConfig distribution design in discovery (no DNS zones in P2P; announces would carry HPKE keys + rotation). The shared-endpoint spec (2026-11-25) leaves the wire form ECH-ready (sni_for/id_from_sni are the only format-aware pair).
+5. **WebTransport / browser path** (spec §2, feature-gated post-v1)
+6. **Cross-compile CI** with aws-lc toolchains (`platforms.md`)
+7. **Windows named-pipe accept** packaging
+8. ~~Relay throughput benchmark~~ **landed 2026-11-19** (`aae1dc2`, `benches/throughput.rs`: direct ~247 MiB/s, relayed ~74 MiB/s loopback)
 ~~8. Dial latency on filtered paths~~ — landed 2026-11-22 (`session::DIAL_ATTEMPT_DEADLINE` 5 s per address; a blackhole attempt fails ~5 s, below the 10 s idle timeout; pinned by the smoke blackhole test).
 9. Spec §12 list remains out of scope: multi-hop, ACP, WebRTC, TURN, Reticulum, MCU bring-up, blob RPC, reputation
 

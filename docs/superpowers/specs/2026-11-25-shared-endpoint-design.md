@@ -36,7 +36,21 @@ included) is visible to a path observer, so the *target profile's
 crypto-ID* leaks at connect time (today it is hidden until the
 bind-proof). PRINCIPLES list anonymity as a non-goal and discovery
 announces already publish profile crypto-IDs publicly; the trade is
-accepted. The bind-proof still proves identity ownership end-to-end.
+accepted for this plan (owner review 2026-11-26). The bind-proof
+still proves identity ownership end-to-end.
+
+**ECH follow-up (named, not this plan).** Encrypted Client Hello
+would hide the inner SNI entirely. Today it has no production path in
+this stack: rustls has no official ECH (open issue, HPKE groundwork
+landed; GREASE experimental), quinn exposes no ECH plumbing (open
+tracker, low priority), and QUIC Retry's key-share regeneration has
+known ECH interop pitfalls (quic-go burned on it). Beyond upstream,
+ECH needs an ECHConfig distribution design in discovery (no DNS zones
+in a P2P mesh — announces would carry the HPKE keys and their
+rotation). The wire form here is built so ECH slots in without
+redesign: `sni_for`/`id_from_sni` are the only format-aware pair;
+ECH would simply encrypt the same inner SNI. Tracked as a STATUS gap
+behind this one.
 
 ## 4. Wire form: SNI encoding
 
@@ -161,5 +175,5 @@ discoverable socket (the point of gap №1).
   multi-profile problem).
 - Cert rotation / successor records (gap 3) — the resolver map is
   rebuilt at daemon start; hot-swap is a later concern.
-- Hiding SNI (encrypting the ClientHello — ECH) — conflicts with the
-  stated non-goal and has no deployable P2P story today.
+- Hiding SNI (ECH) in this plan — no upstream path (rustls/quinn);
+  named follow-up in §3.
