@@ -168,7 +168,7 @@ pub fn client_config_for_pin(
 pub const MESH_KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(5);
 pub const MESH_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-fn mesh_transport_config() -> Arc<quinn::TransportConfig> {
+pub fn mesh_transport_config() -> Arc<quinn::TransportConfig> {
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(Some(MESH_KEEP_ALIVE));
     transport.max_idle_timeout(Some(
