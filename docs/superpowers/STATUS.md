@@ -52,7 +52,7 @@ swarm-AI idea.)
 
 Ordered by how much they block real multi-machine use:
 
-1. **Shared endpoint + cert resolver** (spec §6.1; v1 trade = one endpoint per profile)
+~~1. Shared endpoint + cert resolver~~ — landed 2026-11-27 (`eeddf5d..2631fd7`, spec `2026-11-25-shared-endpoint-design.md`, plan `2026-11-25-shared-endpoint.md`): SNI wire form `<34hex>.<34hex>.c` (`sni_for`/`id_from_sni`, ECH-ready), fail-closed `SharedCertResolver` (unknown/unpinned SNI aborts the handshake), `SharedEndpoint` — one socket, one accept loop; the served profile comes from quinn's handshake_data SNI (the bind-proof names the PEER, never the profile), connectomed binds always shared (one port for N profiles). SNI plaintext trade named in spec §3; ECH follow-up below.
 ~~2. Multi-profile gossip publish~~ — landed 2026-11-22 (one GossipHandle per profile; publish routes to the named profile and signs with its key).
 3. **Successor records** (spec §3.5)
 4. **ECH (Encrypted Client Hello) for the shared endpoint's SNI** — gated on upstream: rustls ECH (open issue, HPKE groundwork done), quinn ECH plumbing (open tracker, low priority), plus an ECHConfig distribution design in discovery (no DNS zones in P2P; announces would carry HPKE keys + rotation). The shared-endpoint spec (2026-11-25) leaves the wire form ECH-ready (sni_for/id_from_sni are the only format-aware pair).
