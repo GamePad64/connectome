@@ -22,16 +22,15 @@ fn resolver_picks_the_named_profile_cert() {
     // Resolver law, direct: resolve()'s choice keyed by ClientHello SNI.
     // rustls ClientHello is not constructible outside rustls; pin the
     // map through the public accessor (fail-closed: unknown → None).
-    let resolver = SharedCertResolver::new(&[
-        (x_id.clone(), sk(1).1),
-        (y_id, sk(2).1),
-    ]);
+    let resolver = SharedCertResolver::new(&[(x_id.clone(), sk(1).1), (y_id, sk(2).1)]);
     let key = resolver.key_for(&x_id).expect("profile X's CertifiedKey");
     let cert = key.end_entity_cert().unwrap();
     let id_back = connectome_session::cert::cert_crypto_id(cert.as_ref()).unwrap();
     assert_eq!(id_back, x_id, "the map holds the right profile's cert");
     assert!(
-        resolver.key_for(&HashCite::new_sha256(&[99u8; 32])).is_none(),
+        resolver
+            .key_for(&HashCite::new_sha256(&[99u8; 32]))
+            .is_none(),
         "unknown id has no cert (fail-closed)"
     );
 }
@@ -41,8 +40,12 @@ fn resolver_picks_the_named_profile_cert() {
 use quinn::Endpoint;
 use std::net::SocketAddr;
 
-async fn shared_world()
--> (Endpoint, (HashCite, CompositeSecretKey), (HashCite, CompositeSecretKey), SocketAddr) {
+async fn shared_world() -> (
+    Endpoint,
+    (HashCite, CompositeSecretKey),
+    (HashCite, CompositeSecretKey),
+    SocketAddr,
+) {
     connectome_session::tls::provider_ready();
     let x = sk(1);
     let y = sk(2);
@@ -56,8 +59,7 @@ async fn shared_world()
 }
 
 fn client_ep() -> Endpoint {
-    let mut client =
-        Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let mut client = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
     client.set_default_client_config(connectome_session::tls::alpn_client_config());
     client
 }
@@ -145,8 +147,7 @@ async fn wrong_profile_secret_cannot_complete_handshake() {
             let _ = connectome_session::session::accept(incoming, None, &y_secret).await;
         }
     });
-    let r =
-        connectome_session::session::connect(&client, x.0.clone(), vec![addr], &c_sk).await;
+    let r = connectome_session::session::connect(&client, x.0.clone(), vec![addr], &c_sk).await;
     assert!(
         r.is_err(),
         "dial to X must fail when the server answers as Y"

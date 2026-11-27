@@ -47,7 +47,10 @@ impl rustls::server::ResolvesServerCert for SharedCertResolver {
 }
 
 /// One quinn server config serving every profile (spec §5): SNI
-/// resolves the profile; unknown names abort the handshake.
+/// resolves the profile; unknown names abort the handshake. The
+/// accept loop learns the served profile from the handshake data's
+/// server_name (quinn exposes it post-handshake) — no resolver
+/// handle needed.
 pub fn shared_server_config(profiles: &[(HashCite, CompositeSecretKey)]) -> quinn::ServerConfig {
     use quinn::crypto::rustls::QuicServerConfig;
     let resolver = SharedCertResolver::new(profiles);

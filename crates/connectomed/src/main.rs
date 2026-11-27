@@ -43,14 +43,15 @@ fn main() {
     // them now.
     let mut tiers: HashMap<String, String> = HashMap::new();
     let mut runtimes: Vec<(String, Arc<ProfileRuntime>)> = Vec::new();
+    let mut shared: Option<Arc<connectome_node::endpoint::SharedEndpoint>> = None;
     let (owned_runtimes, discovery_handles) = {
         let tok = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .expect("tokio runtime");
         let _enter = tok.enter();
-        let pairs =
-            connectomed::build::build_discovery(&dir, &cfg, &mut runtimes).unwrap_or_else(|e| {
+        let pairs = connectomed::build::build_discovery(&dir, &cfg, &mut runtimes, &mut shared)
+            .unwrap_or_else(|e| {
                 eprintln!("connectomed: {e}");
                 std::process::exit(1);
             });
@@ -123,68 +124,70 @@ fn main() {
     // The signing secrets, snapshotted per profile: each is an
     // Arc'd component of its runtime's profile, cheap to clone, and
     // alive for the daemon's whole run.
-    let secrets: Vec<(String, Arc<connectome_crypto::signature::CompositeSecretKey>)> = runtimes
+    let secrets: Vec<(
+        String,
+        Arc<connectome_crypto::signature::CompositeSecretKey>,
+    )> = runtimes
         .iter()
-        .map(|(name, rt)| {
-            (
-                name.clone(),
-                Arc::new(rt.profile.secret.clone()),
-            )
-        })
+        .map(|(name, rt)| (name.clone(), Arc::new(rt.profile.secret.clone())))
         .collect();
-    let _gossip_task: Option<tokio::task::JoinHandle<()>> = (!gossip_handles.is_empty()).then(|| {
-        let mut rx = publish_rx;
-        rt_tokio.spawn(async move {
-            let mut handles: Vec<(String, GossipHandle)> = gossip_handles;
-            let secrets: Vec<(String, Arc<connectome_crypto::signature::CompositeSecretKey>)> =
-                secrets;
-            let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));
-            loop {
-                tokio::select! {
-                    _ = tick.tick() => {
-                        // Ingest cycle: one framed read per live peer,
-                        // per profile's handle.
-                        for (_, gossip) in handles.iter_mut() {
-                            let peers = gossip.peers_snapshot();
-                            for peer in peers {
-                                let _ = gossip.ingest_from(&peer).await;
+    let _gossip_task: Option<tokio::task::JoinHandle<()>> =
+        (!gossip_handles.is_empty()).then(|| {
+            let mut rx = publish_rx;
+            rt_tokio.spawn(async move {
+                let mut handles: Vec<(String, GossipHandle)> = gossip_handles;
+                let secrets: Vec<(
+                    String,
+                    Arc<connectome_crypto::signature::CompositeSecretKey>,
+                )> = secrets;
+                let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));
+                loop {
+                    tokio::select! {
+                        _ = tick.tick() => {
+                            // Ingest cycle: one framed read per live peer,
+                            // per profile's handle.
+                            for (_, gossip) in handles.iter_mut() {
+                                let peers = gossip.peers_snapshot();
+                                for peer in peers {
+                                    let _ = gossip.ingest_from(&peer).await;
+                                }
                             }
                         }
-                    }
-                    Some(req) = rx.recv() => {
-                        let topic = connectome_gossip::topic::TopicId::from_description(
-                            &req.topic, 1,
-                        );
-                        // Route to the named profile's handle; it signs
-                        // with that profile's key (gap 2 closed).
-                        let secret = secrets
-                            .iter()
-                            .find(|(name, _)| *name == req.profile)
-                            .map(|(_, s)| Arc::clone(s));
-                        let found = handles.iter_mut().find(|(name, _)| *name == req.profile);
-                        match (found, secret) {
-                            (Some((_, gossip)), Some(secret)) => {
-                                gossip.publish(&topic, &req.payload, &secret);
-                            }
-                            _ => {
-                                eprintln!(
-                                    "connectomed: publish for unknown profile {}",
-                                    req.profile
-                                );
+                        Some(req) = rx.recv() => {
+                            let topic = connectome_gossip::topic::TopicId::from_description(
+                                &req.topic, 1,
+                            );
+                            // Route to the named profile's handle; it signs
+                            // with that profile's key (gap 2 closed).
+                            let secret = secrets
+                                .iter()
+                                .find(|(name, _)| *name == req.profile)
+                                .map(|(_, s)| Arc::clone(s));
+                            let found = handles.iter_mut().find(|(name, _)| *name == req.profile);
+                            match (found, secret) {
+                                (Some((_, gossip)), Some(secret)) => {
+                                    gossip.publish(&topic, &req.payload, &secret);
+                                }
+                                _ => {
+                                    eprintln!(
+                                        "connectomed: publish for unknown profile {}",
+                                        req.profile
+                                    );
+                                }
                             }
                         }
                     }
                 }
-            }
-        })
-    });
+            })
+        });
 
     // Capture the default profile's listen port (OS may have assigned it).
 
-    // Accept loops: one per profile endpoint (bind-proof sessions into
-    // the profile's session table, PeerUp on the bus).
-    for (_, rt) in &runtimes {
-        rt.spawn_accept_loop(&bus);
+    // Accept loop (spec §7): ONE loop on the shared endpoint —
+    // accept_multi resolves the profile from the bind-proof's claimed
+    // id and seats the session in that profile's table.
+    if let Some(shared) = &shared {
+        shared.spawn_accept_loop(&bus);
     }
 
     // Relay role (plan 7 Task 3): when config.relay, the default profile

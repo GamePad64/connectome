@@ -39,7 +39,8 @@ fn daemon_builds_runtime_and_serves_discovery_ipc() {
         discovery: Default::default(),
     };
     let mut runtimes = Vec::new();
-    let built = connectomed::build::build_discovery(&dir, &cfg, &mut runtimes);
+    let mut shared = None;
+    let built = connectomed::build::build_discovery(&dir, &cfg, &mut runtimes, &mut shared);
     let built = built.expect("discovery builds");
 
     let handle = &built[0].1;
@@ -82,7 +83,11 @@ fn daemon_builds_runtime_and_serves_discovery_ipc() {
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = rt_prof.profile.secret.public();
-            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed
+                .iter()
+                .copied()
+                .chain(pk.mldsa.iter().copied())
+                .collect()
         },
     };
     a.sign(&rt_prof.profile.secret);
@@ -143,9 +148,10 @@ fn origin_bind_conflict_is_named_refusal() {
             .unwrap(),
     };
     let mut runtimes = Vec::new();
-    let _first = connectomed::build::build_discovery(&dir, &cfg1, &mut runtimes)
+    let mut shared = None;
+    let _first = connectomed::build::build_discovery(&dir, &cfg1, &mut runtimes, &mut shared)
         .expect("first build binds the origin");
-    let err = connectomed::build::build_discovery(&dir, &cfg2, &mut runtimes)
+    let err = connectomed::build::build_discovery(&dir, &cfg2, &mut runtimes, &mut shared)
         .err()
         .expect("second build refuses");
     assert!(err.contains("bind"), "names bind: {err}");

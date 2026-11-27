@@ -54,7 +54,11 @@ fn announce_with_relays_for(
         pubkey_family: 0,
         pubkey_bytes: {
             let pk = profile.secret.public();
-            pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
+            pk.ed
+                .iter()
+                .copied()
+                .chain(pk.mldsa.iter().copied())
+                .collect()
         },
     };
     a.sign(&profile.secret);
@@ -160,7 +164,10 @@ async fn dial_failed_demotes_source() {
         realms: vec![],
         sig: announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),
@@ -351,7 +358,10 @@ async fn dial_relayed_arm_demotes_target_not_relay() {
         realms: vec![],
         sig: announce::empty_sig(),
         pubkey_family: 0,
-        pubkey_bytes: sk.public().ed.to_vec()
+        pubkey_bytes: sk
+            .public()
+            .ed
+            .to_vec()
             .into_iter()
             .chain(sk.public().mldsa.iter().copied())
             .collect(),

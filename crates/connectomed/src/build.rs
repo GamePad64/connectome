@@ -20,6 +20,7 @@ pub fn build_discovery(
     dir: &Path,
     cfg: &crate::config::Config,
     runtimes: &mut Vec<(String, Arc<connectome_node::endpoint::ProfileRuntime>)>,
+    shared_out: &mut Option<Arc<connectome_node::endpoint::SharedEndpoint>>,
 ) -> Result<
     Vec<(
         connectome_runtime::runtime::Runtime,
@@ -29,18 +30,30 @@ pub fn build_discovery(
 > {
     let first = cfg.profiles.keys().next().cloned();
     let mut pairs = Vec::new();
+    // Shared endpoint law (spec §7): ALL profiles ride one socket,
+    // even a single profile — one code path, no per-profile binds,
+    // no port conflicts between profiles.
+    let mut profiles = Vec::new();
+    let mut names = Vec::new();
     for name in cfg.profiles.keys() {
         let seed = dir.join(format!("{name}.seed"));
         if !seed.exists() {
             connectome_node::profile::Profile::create(name, dir)
                 .map_err(|e| format!("create profile {name}: {e:?}"))?;
         }
-        let profile = connectome_node::profile::Profile::load(name, dir)
-            .map_err(|e| format!("load profile {name}: {e:?}"))?;
-        let port = cfg.listen_port.unwrap_or(0);
-        let rt = connectome_node::endpoint::ProfileRuntime::bind(profile, port)
-            .map_err(|e| format!("bind profile endpoint {name}: {e:?}"))?;
-        let rt = Arc::new(rt);
+        profiles.push(
+            connectome_node::profile::Profile::load(name, dir)
+                .map_err(|e| format!("load profile {name}: {e:?}"))?,
+        );
+        names.push(name.clone());
+    }
+    let shared =
+        connectome_node::endpoint::SharedEndpoint::bind(profiles, cfg.listen_port.unwrap_or(0))
+            .map_err(|e| format!("bind shared endpoint: {e:?}"))?;
+    let shared = Arc::new(shared);
+    *shared_out = Some(shared.clone());
+    for (name, rt) in names.iter().zip(shared.runtimes()) {
+        let rt = Arc::clone(rt);
 
         let is_first = first.as_deref() == Some(name.as_str());
         let rt_cfg = cfg

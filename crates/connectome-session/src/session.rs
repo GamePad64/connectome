@@ -163,12 +163,45 @@ pub async fn accept(
     expected: Option<&HashCite>,
     secret: &CompositeSecretKey,
 ) -> Result<SessionHandle, SessionError> {
+    // Single-profile accept = accept_multi with one profile and the
+    // expected-pin check (the shared endpoint's ownership law rides
+    // on accept_multi; this shape is the embedded hosts' path).
+    let id = connectome_crypto::cryptoid::crypto_id(&secret.public());
+    let (handle, _idx) = accept_multi(incoming, &[(id, secret.clone())], 0).await?;
+    if expected.is_some_and(|exp| handle.peer != *exp) {
+        return Err(SessionError::Auth);
+    }
+    Ok(handle)
+}
+
+/// Accept against a profile set (shared-endpoint spec §6). The
+/// PROFILE is chosen by the caller (the TLS resolver already served
+/// the SNI-named certificate — `served` carries that profile's index);
+/// the bind-proof then proves the PEER's identity (claimed) and the
+/// profile's secret answers it. The caller-side SNI↔cert pinning
+/// makes a wrong-profile answer impossible at the client.
+pub async fn accept_multi(
+    incoming: quinn::Incoming,
+    profiles: &[(HashCite, CompositeSecretKey)],
+    served: usize,
+) -> Result<(SessionHandle, usize), SessionError> {
     let conn = incoming
         .accept()
         .map_err(SessionError::Connect)?
         .await
         .map_err(SessionError::Connect)?;
+    accept_multi_on(conn, profiles, served).await
+}
 
+/// The proof half of [`accept_multi`] over an established connection:
+/// the caller has already resolved the served profile (the shared
+/// endpoint's accept loop reads the handshake data's server_name —
+/// quinn exposes the client's SNI post-handshake).
+pub async fn accept_multi_on(
+    conn: quinn::Connection,
+    profiles: &[(HashCite, CompositeSecretKey)],
+    served: usize,
+) -> Result<(SessionHandle, usize), SessionError> {
     // Peer's proof: first stream, first frame.
     let (mut tx, mut rx) = conn.accept_bi().await.map_err(SessionError::Connect)?;
     let proof = read_frame(&mut rx).await?;
@@ -176,21 +209,20 @@ pub async fn accept(
     let their_transcript = transcript(&conn)?;
     // Their claimed identity rides in the proof; verify resolves it.
     let claimed = bind::claimed_id(&proof).ok_or(SessionError::Bind)?;
-    if expected.is_some_and(|exp| claimed != *exp) {
-        return Err(SessionError::Auth);
-    }
+    let idx = served;
     bind::verify(&proof, &claimed, &their_transcript)?;
     if seen_contains(&claimed, &their_transcript) {
         return Err(SessionError::Bind); // replayed proof
     }
     seen_insert(&claimed, &their_transcript);
 
-    // Answer with our own proof over the same transcript.
-    let my_proof = bind::prove(secret, &their_transcript);
+    // Answer with our own proof over the same transcript — the
+    // claimed profile's secret (ownership law).
+    let my_proof = bind::prove(&profiles[idx].1, &their_transcript);
     write_frame(&mut tx, &my_proof).await?;
     drop(tx);
 
-    Ok(SessionHandle::new(claimed, conn))
+    Ok((SessionHandle::new(claimed, conn), idx))
 }
 
 // -- initiator side ----------------------------------------------------------
