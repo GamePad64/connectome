@@ -183,9 +183,9 @@ fn main() {
 
     // Capture the default profile's listen port (OS may have assigned it).
 
-    // Accept loop (spec §7): ONE loop on the shared endpoint —
-    // accept_multi resolves the profile from the bind-proof's claimed
-    // id and seats the session in that profile's table.
+    // Accept loop (spec §7): ONE loop on the shared endpoint — the
+    // SNI (handshake data) names the PROFILE, the bind-proof names
+    // the PEER; the session seats in the served profile's table.
     if let Some(shared) = &shared {
         shared.spawn_accept_loop(&bus);
     }

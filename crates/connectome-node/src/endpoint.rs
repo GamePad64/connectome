@@ -265,11 +265,10 @@ impl SharedEndpoint {
         self.endpoint.local_addr()
     }
 
-    /// One accept loop for all profiles (spec §6): the bind-proof's
-    /// claimed id names the profile (ownership law — the client's
-    /// verifier-pin already aborted any SNI↔proof divergence);
-    /// `accept_multi` refuses claimed ids outside the profile set as
-    /// the backstop. Sessions enter that profile's table, PeerUp fires
+    /// One accept loop for all profiles (spec §6): the SNI (read from
+    /// the handshake data — the resolver's choice, pinned by the
+    /// client's verifier) names the PROFILE; the bind-proof names the
+    /// PEER. Sessions enter the served profile's table, PeerUp fires
     /// on the bus.
     pub fn spawn_accept_loop(&self, bus: &Arc<crate::events::Bus>) {
         let endpoint = self.endpoint.clone();
