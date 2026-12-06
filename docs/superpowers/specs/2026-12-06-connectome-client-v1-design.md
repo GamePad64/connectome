@@ -1,7 +1,7 @@
 # connectome-client v1: embedded library (spec)
 
 **Date:** 2026-12-06
-**Status:** draft for owner review (brainstorm 2026-12-03..06; not approved, no plan yet)
+**Status:** draft for owner review. D1 (per-app identity) confirmed by owner 2026-12-06. Q1–Q4 open (§11). Spec not yet approved as a whole; no plan yet.
 **Parent:** connectome v1 design §6.1 and §6.3. §6.1's identity rule is amended by §2 here. Shared endpoint spec (2026-11-25) is the daemon path and is not used here.
 **Language:** English; conversation owner in Russian.
 
@@ -19,7 +19,7 @@ v1 is embedded only. Attach to connectomed, the C ABI, and PKCS#12 export are ou
 | D2 | The node always runs in `Mode::Embed`. `Mode::Auto` is not offered. | §8.1 |
 | D3 | No daemon in v1. connectomed is not changed by this spec. | Owner: the daemon is a later optimization |
 
-**D1 amends v1 §6.1.** That section says applications hold "no network identity of their own". Its reason still holds: a shared ID makes every context linkable, and one seed compromise takes down every role. For embedded applications the owner accepts the cost instead: each application is a separate peer. Until §6.1 is updated, this spec is authoritative for embedded clients. connectomed's profile model is unchanged.
+**D1 amends v1 §6.1.** That section says applications hold "no network identity of their own". It rejects two extremes: one system-wide ID (every context linkable, one seed compromise takes down every role) and an ID per application (multiplied discovery presence and key RAM). D1 takes the second extreme: a per-application ID answers the linkability and blast-radius reasons and pays the presence and RAM cost. Until §6.1 is updated, this spec is authoritative for embedded clients. connectomed's profile model is unchanged.
 
 Costs accepted with D1:
 
