@@ -149,10 +149,42 @@ Security pins are mutation-tested. Each must fail when its guard is removed.
 
 ## 10. Out of scope (v1)
 
-- Attach to connectomed and the IPC protocol for library calls. The stream-header spec (2026-11-18) is approved but not implemented. It is needed for IPC channel names, not for embedded use.
+- Attach to connectomed and the IPC protocol for library calls. The stream-header spec (2026-11-18) is approved but not implemented. It is needed for IPC channel names, not for embedded use. SAMv3 lessons for this are banked in §10.1.
 - `Mode::Auto` and the C ABI. `connectome-ffi` is unchanged.
 - PKCS#12 export and import. This is a separate module with its own plan, not part of `Client`.
 - Relay and origin roles, realms, and multiple profiles per application.
+
+### 10.1 Lessons from I2P SAMv3 (for the v2 attach design)
+
+Checked against the official SAMv3 spec (i2p.net, updated 2026-07, accurate
+for 0.9.70; fetched 2026-12-06). SAM exists because the I2P router is
+mandatory; connectome v1 does not need an equivalent. Two of its design
+points are the template for the v2 IPC pipe:
+
+- **Session lifetime tied to the socket.** Spec, verbatim: "SAM sessions
+  live and die with the socket they are associated with. When the socket is
+  closed, the session dies, and all communications using the session die at
+  the same time. And the other way around, when the session dies for any
+  reason, the SAM bridge closes the socket." Both directions are the point:
+  a crashed app cannot leak a daemon-held node, and a crashed daemon cannot
+  strand apps on a dead session. A v2 attach protocol should copy this: the
+  attach session ends when the UDS connection ends, whichever side dies.
+- **Control line, then raw stream.** After `STREAM CONNECT`/`ACCEPT` the
+  bridge answers one `\n`-terminated status line (and, with `SILENT=false`,
+  one line naming the peer), and from then on the same socket is a raw byte
+  stream to the peer until a side closes it. Exact pattern for a v2 dial:
+  one reply line over IPC, then the pipe's `send_chunk`/`recv_chunk`
+  forwarded without further framing. Note CONNECT opens a *second* socket
+  to the bridge (own HELLO handshake); the session control socket stays for
+  status — a v2 design must decide whether dial rides the same UDS or a
+  per-dial one, and say so.
+- Also confirmed for context: `SESSION CREATE STYLE={STREAM,DATAGRAM,RAW}
+  ID=$nickname DESTINATION=$privkey|TRANSIENT`; datagrams ride a separate
+  UDP port (7655); `NAMING LOOKUP` and `DEST GENERATE SIGNATURE_TYPE=`
+  are the utility commands; SAM 3.1 added signature types, 3.2 port/protocol
+  pass-through, 3.3 PRIMARY subsessions. i2pd does not support most 3.2/3.3
+  features — a reminder that daemon-feature skew is real; v2 wire versioning
+  must assume it.
 
 ## 11. Open questions
 
