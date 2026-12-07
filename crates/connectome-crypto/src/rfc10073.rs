@@ -26,6 +26,8 @@ pub const COMPOSITE_OID_DER: [u8; 10] = [0x06, 0x08, 0x2B, 0x06, 0x01, 0x05, 0x0
 pub const RFC10073_PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
 /// §6: per-algorithm label; doubles as the ML-DSA ctx.
 pub const RFC10073_LABEL: &[u8] = b"COMPSIG-MLDSA65-Ed25519-SHA512";
+/// Length bound for caller-supplied ctx constants (typed arrays).
+pub const CERT_SIGN_CTX_SIZE: usize = 18;
 /// mldsaSig(3309) || edSig(64).
 pub const COMPOSITE_SIG: usize = MLDSA_SIG + ED_SIG; // 3373
 /// mldsaPK(1952) || edPK(32) — the wire order is ML-DSA first (§4.1).
