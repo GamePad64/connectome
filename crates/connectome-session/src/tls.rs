@@ -229,15 +229,12 @@ pub fn server_config_for(
     secret: &connectome_crypto::signature::CompositeSecretKey,
 ) -> quinn::ServerConfig {
     provider_ready();
-    let ck = crate::cert::self_signed(secret, 24 * 365);
-    let cert = ck.end_entity_cert().expect("one cert").clone().into_owned();
-    // The private key is the Ed25519 seed we started from (cert module's
-    // PKCS#8 form) — CertifiedKey wraps it opaquely, so rebuild the DER.
-    let key_der = PrivateKeyDer::Pkcs8(crate::cert::ed25519_pkcs8(&secret.ed_seed()).into());
+    let ck = crate::composite_signer::certified_key(secret);
     let mut tls = RustlsServerConfig::builder()
         .with_no_client_auth()
-        .with_single_cert(vec![cert], key_der)
-        .expect("server cert");
+        .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(Arc::new(
+            ck,
+        ))));
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let mut server = ServerConfig::with_crypto(Arc::new(
         QuicServerConfig::try_from(tls).expect("server TLS 1.3 suites"),

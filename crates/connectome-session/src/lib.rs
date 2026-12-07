@@ -4,6 +4,7 @@
 
 pub mod bind;
 pub mod cert;
+pub mod composite_signer;
 #[cfg(feature = "e2e")]
 pub mod e2e;
 pub mod punch;

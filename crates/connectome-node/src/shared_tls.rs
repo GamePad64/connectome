@@ -24,7 +24,7 @@ impl SharedCertResolver {
         let by_id = profiles
             .iter()
             .map(|(id, secret)| {
-                let ck = Arc::new(connectome_session::cert::self_signed(secret, 24 * 365));
+                let ck = Arc::new(connectome_session::composite_signer::certified_key(secret));
                 (connectome_crypto::cryptoid::to_hex(id), ck)
             })
             .collect();

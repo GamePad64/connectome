@@ -21,7 +21,7 @@ use crate::cert::SessionError;
 use connectome_crypto::cryptoid::crypto_id;
 use connectome_crypto::hashcite::{FamilyTag, HashCite};
 use connectome_crypto::signature::{
-    CompositePublicKey, CompositeSecretKey, ED_PK, MLDSA_PK, verify_list,
+    CompositePublicKey, CompositeSecretKey, ED_PK, MLDSA_PK,
 };
 use dcbor::CBOR;
 
@@ -41,17 +41,15 @@ pub fn prove(secret: &CompositeSecretKey, transcript_hash: &[u8; 32]) -> Vec<u8>
     msg.extend_from_slice(BIND_DOMAIN.as_bytes());
     msg.extend_from_slice(transcript_hash);
     msg.extend_from_slice(&id_triple);
-    let sig = secret.sign(&msg);
-
-    let mut sig_buf = vec![0u8; 16 * 1024];
-    let n = sig.encode(&mut sig_buf).expect("capacity is generous");
-    sig_buf.truncate(n);
+    // RFC 10073 composite signature over the domain-bound message
+    // (standards migration: cite-list form retired from proofs).
+    let sig = connectome_crypto::rfc10073::sign_rfc10073(secret, BIND_DOMAIN.as_bytes(), &msg);
 
     let fields: Vec<CBOR> = vec![
         CBOR::from(BIND_DOMAIN),
         CBOR::to_byte_string(transcript_hash.as_slice()),
         CBOR::to_byte_string(id_triple.as_slice()),
-        CBOR::to_byte_string(sig_buf),
+        CBOR::to_byte_string(sig.as_slice()),
         pk_cbor(&pk),
     ];
     CBOR::from(fields).to_cbor_data()
@@ -142,10 +140,7 @@ fn pqv1_verify_tail(
     msg.extend_from_slice(transcript_hash);
     msg.extend_from_slice(id_triple);
 
-    let list = connectome_crypto::signature::SignatureList::decode(sig)
-        .map_err(|_| SessionError::Bind)?
-        .0;
-    if verify_list(&msg, &list, &pk) {
+    if connectome_crypto::rfc10073::verify_rfc10073(&pk, BIND_DOMAIN.as_bytes(), &msg, sig) {
         Ok(())
     } else {
         Err(SessionError::Bind)
