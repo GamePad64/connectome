@@ -151,6 +151,16 @@ pub fn load_from(path: &Path) -> std::io::Result<CompositeSecretKey> {
     }
 }
 
+/// Load a composite secret key from raw PKCS#8 DER (no file, no tier).
+/// The error mapping matches `load_from`'s shape so callers can treat
+/// both identically.
+pub fn composite_sk_from_pkcs8_der(
+    der: &[u8],
+) -> Result<CompositeSecretKey, (Option<std::io::Error>, String)> {
+    crate::pkcs8::from_pkcs8_der(der)
+        .map_err(|e| (None, format!("pkcs8 parse: {e:?}")))
+}
+
 fn parse_file(path: &Path) -> Result<CompositeSecretKey, (Option<std::io::Error>, String)> {
     let buf = std::fs::read(path).map_err(|e| (Some(e), "read failed".into()))?;
     if buf.len() != FILE_BYTES {

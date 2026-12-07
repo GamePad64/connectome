@@ -196,11 +196,30 @@ impl CompositeSecretKey {
         self.ed.to_bytes()
     }
 
+    /// The ML-DSA-65 seed (storage form, seed-form ruling 2026-10-17).
+    /// Same exposure rationale as [`Self::ed_seed`]: the PKCS#8 file
+    /// stores it openly; callers owe file-level protections.
+    #[cfg(feature = "std")]
+    pub fn mldsa_seed(&self) -> [u8; MLDSA_SEED] {
+        self.mldsa.to_seed().0
+    }
+
     pub fn public(&self) -> CompositePublicKey {
         CompositePublicKey {
             ed: self.ed.verifying_key().to_bytes(),
             mldsa: self.mldsa.verifying_key().encode().0,
         }
+    }
+
+    /// The Ed25519 signing half. Crate-visible to the RFC 10073 module
+    /// (RFC §9.3: the component never leaves the composite's operations).
+    pub(crate) fn ed(&self) -> &ed25519_dalek::SigningKey {
+        &self.ed
+    }
+
+    /// The ML-DSA-65 signing half (crate-visible, §9.3 as above).
+    pub(crate) fn mldsa(&self) -> &MlSigningKey<MlDsa65> {
+        &self.mldsa
     }
 
     /// Both halves over the same message; Ed25519 entry first.

@@ -148,6 +148,12 @@ dependencies = [
 
 [[package]]
 name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
+name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -393,6 +399,7 @@ dependencies = [
 name = "connectome-crypto"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "crypto-bigint",
  "data-encoding",
  "ed25519-dalek",
@@ -401,6 +408,7 @@ dependencies = [
  "ml-dsa",
  "proptest",
  "rand_core 0.10.1",
+ "serde_json",
  "sha2",
  "signature",
  "streebog",
@@ -506,6 +514,7 @@ dependencies = [
  "getrandom 0.4.3",
  "quinn",
  "rand_core 0.10.1",
+ "rustls",
  "tokio",
 ]
 
@@ -1241,7 +1250,7 @@ dependencies = [
 name = "hclient-proto"
 version = "0.1.2"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bytes",
  "form_urlencoded",
  "http",
@@ -1859,7 +1868,7 @@ version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "serde_core",
 ]
 
@@ -2362,6 +2371,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "serde_json"
+version = "1.0.157"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
 ]
 
 [[package]]
@@ -3234,3 +3256,9 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
