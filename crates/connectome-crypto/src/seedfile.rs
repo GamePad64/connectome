@@ -1,6 +1,12 @@
-//! The seed file: one composite key on disk, protected, nothing else
-//! secret anywhere (spec §6.2). Format: MAGIC(8) ‖ ed_seed(32) ‖
-//! mldsa_seed(32) — 72 bytes total (seed-form ruling 2026-10-17).
+//! The identity file: one composite key on disk, protected, nothing else
+//! secret anywhere (spec §6.2). Format: PKCS#8 OneAsymmetricKey
+//! (RFC 5958 + RFC 10073 §4.2, see [`crate::pkcs8`]) — a standard
+//! container, so swapping ciphers later changes the algorithm OID, not
+//! the file format. PEM form (`-----BEGIN PRIVATE KEY-----`) is the
+//! one-file backup / machine-transfer unit.
+//!
+//! The legacy `CTMSEED1` magic format is gone (standards-migration
+//! ruling 2026-12-07): old files stop loading by design.
 //!
 //! Protection model (plan 6): tiered, not unix-only.
 //! * unix: 0600 perms — `Protection::Unix0600`; group/other bits at load
@@ -11,19 +17,12 @@
 //! * everything else (unknown FS/target): best-effort create, no check at
 //!   load — the tier names the reason so operators can see it.
 
-use crate::signature::{CompositeSecretKey, MLDSA_SEED, generate_keypair};
+use crate::pkcs8;
+use crate::signature::CompositeSecretKey;
 #[cfg(unix)]
 use std::{format, io::Write, path::Path, string::String};
-use zeroize::Zeroize;
 
-/// Magic and format version in one constant: `"1"` is the format version.
-pub const MAGIC: &[u8; 8] = b"CTMSEED1";
-/// Storage form of the Ed25519 half is its 32-byte seed (seed-form ruling).
-pub const ED_SEED: usize = 32;
-/// Whole file: magic + both seeds.
-pub const FILE_BYTES: usize = 8 + ED_SEED + MLDSA_SEED; // 72
-
-/// How the seed file on disk is protected.
+/// How the identity file on disk is protected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Protection {
     /// unix 0600 (owner read/write only).
@@ -38,18 +37,14 @@ pub enum Protection {
     Denied(String),
 }
 
-/// Fresh composite key written to `path` (created exclusively; protection
-/// tier applied per platform) and returned with the achieved tier.
-/// The buffer is zeroized after the write; only the key outlives the call.
+/// Fresh composite key written to `path` as PKCS#8 (created exclusively;
+/// protection tier applied per platform) and returned with the achieved
+/// tier. The DER buffer (it holds the seeds) is zeroized after the
+/// write; only the key outlives the call.
 pub fn generate_at_tier(path: &Path) -> std::io::Result<(CompositeSecretKey, Protection)> {
     let mut rng = rand_core::UnwrapErr(getrandom::SysRng); // std feature; getrandom is a gated dep
-    let (sk, mldsa_seed) = generate_keypair(&mut rng);
-    let mut ed_seed = sk.ed_seed();
-    let mut buf = [0u8; FILE_BYTES];
-    buf[..8].copy_from_slice(MAGIC);
-    buf[8..8 + ED_SEED].copy_from_slice(&ed_seed);
-    buf[8 + ED_SEED..].copy_from_slice(&mldsa_seed);
-    ed_seed.zeroize();
+    let (sk, _) = crate::signature::generate_keypair(&mut rng);
+    let der = pkcs8::to_pkcs8_der(&sk);
 
     #[cfg(unix)]
     let mut f = {
@@ -71,8 +66,8 @@ pub fn generate_at_tier(path: &Path) -> std::io::Result<(CompositeSecretKey, Pro
         .create_new(true)
         .open(path)?;
 
-    f.write_all(&buf)?;
-    buf.zeroize();
+    f.write_all(&der)?;
+    drop(f);
 
     #[cfg(unix)]
     let prot = Protection::Unix0600;
@@ -90,10 +85,10 @@ pub fn generate_at(path: &Path) -> std::io::Result<CompositeSecretKey> {
     generate_at_tier(path).map(|(sk, _)| sk)
 }
 
-/// Load a seed file written by [`generate_at_tier`], strict: on unix,
-/// group/other bits set ⇒ Denied (Review Focus 5 of plan 1; plan 6 tiers
-/// the outcome instead of a bare io::Error). Returns the key and the
-/// observed protection tier.
+/// Load a PKCS#8 identity file written by [`generate_at_tier`], strict:
+/// on unix, group/other bits set ⇒ Denied (Review Focus 5 of plan 1;
+/// plan 6 tiers the outcome instead of a bare io::Error). Returns the
+/// key and the observed protection tier.
 pub fn load_from_tier(
     path: &Path,
 ) -> Result<(CompositeSecretKey, Protection), (Option<std::io::Error>, String)> {
@@ -157,38 +152,22 @@ pub fn load_from(path: &Path) -> std::io::Result<CompositeSecretKey> {
 pub fn composite_sk_from_pkcs8_der(
     der: &[u8],
 ) -> Result<CompositeSecretKey, (Option<std::io::Error>, String)> {
-    crate::pkcs8::from_pkcs8_der(der)
-        .map_err(|e| (None, format!("pkcs8 parse: {e:?}")))
+    pkcs8::from_pkcs8_der(der).map_err(|e| (None, format!("pkcs8 parse: {e:?}")))
 }
 
 fn parse_file(path: &Path) -> Result<CompositeSecretKey, (Option<std::io::Error>, String)> {
     let buf = std::fs::read(path).map_err(|e| (Some(e), "read failed".into()))?;
-    if buf.len() != FILE_BYTES {
-        return Err((
-            Some(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "wrong seed file size",
-            )),
-            "wrong size".into(),
-        ));
-    }
-    if &buf[..8] != MAGIC {
-        return Err((
-            Some(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "not a connectome seed file",
-            )),
-            "bad magic".into(),
-        ));
-    }
-    let mut ed_seed = [0u8; ED_SEED];
-    ed_seed.copy_from_slice(&buf[8..8 + ED_SEED]);
-    let mut mldsa_seed = [0u8; MLDSA_SEED];
-    mldsa_seed.copy_from_slice(&buf[8 + ED_SEED..]);
-    let sk = CompositeSecretKey::from_parts(&ed_seed, &mldsa_seed)
-        .map_err(|e| (None, format!("key parse: {e:?}")))?;
-    ed_seed.zeroize();
-    mldsa_seed.zeroize();
+    let sk = pkcs8::from_pkcs8_der(&buf)
+        .map_err(|e| {
+            (
+                Some(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "not a connectome identity file (pkcs8)",
+                )),
+                format!("pkcs8 parse: {e:?}"),
+            )
+        })?
+        ;
     Ok(sk)
 }
 
