@@ -15,6 +15,9 @@ use crate::rfc10073::{join_composite_pk, COMPOSITE_OID_DER};
 use crate::signature::{CompositeSecretKey, MLDSA_PK, MLDSA_SEED};
 use zeroize::Zeroize;
 
+#[cfg(feature = "alloc")]
+use alloc::{string::String, vec::Vec};
+
 /// Failures surfaced by PKCS#8 decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pkcs8Error {
@@ -52,10 +55,10 @@ fn inner_len() -> usize {
 }
 
 /// Encode `secret` as OneAsymmetricKey DER.
-pub fn to_pkcs8_der(secret: &CompositeSecretKey) -> alloc::vec::Vec<u8> {
+pub fn to_pkcs8_der(secret: &CompositeSecretKey) -> Vec<u8> {
     let pk = join_composite_pk(&secret.public());
     let inner = inner_len();
-    let mut out = alloc::vec::Vec::with_capacity(inner + 4);
+    let mut out = Vec::with_capacity(inner + 4);
     // SEQUENCE header: 0x30, long form (inner > 127).
     out.push(0x30);
     out.push(0x82);
@@ -146,11 +149,11 @@ pub fn from_pkcs8_der(der: &[u8]) -> Result<CompositeSecretKey, Pkcs8Error> {
 }
 
 /// PEM (`-----BEGIN PRIVATE KEY-----`): the one-file backup form.
-pub fn to_pem(secret: &CompositeSecretKey) -> alloc::string::String {
+pub fn to_pem(secret: &CompositeSecretKey) -> String {
     let der = to_pkcs8_der(secret);
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::STANDARD.encode(&der);
-    let mut out = alloc::string::String::from("-----BEGIN PRIVATE KEY-----\n");
+    let mut out = String::from("-----BEGIN PRIVATE KEY-----\n");
     // RFC 7468 line-wrap at 64 chars.
     for chunk in encoded.as_bytes().chunks(64) {
         out.push_str(core::str::from_utf8(chunk).expect("base64 is ascii"));
@@ -163,7 +166,7 @@ pub fn to_pem(secret: &CompositeSecretKey) -> alloc::string::String {
 /// Parse the PEM form produced by [`to_pem`].
 pub fn from_pem(s: &str) -> Result<CompositeSecretKey, Pkcs8Error> {
     use base64::Engine as _;
-    let mut b64buf = alloc::string::String::new();
+    let mut b64buf = String::new();
     let mut in_block = false;
     for line in s.lines() {
         let line = line.trim();
