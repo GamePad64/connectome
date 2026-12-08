@@ -1,0 +1,17 @@
+[package]
+name = "connectome-client"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Embedded connectome node library: install-and-work P2P for applications (spec 2026-12-06)"
+
+[dependencies]
+connectome-crypto = { path = "../connectome-crypto" }
+connectome-discovery = { path = "../connectome-discovery" }
+connectome-gossip = { path = "../connectome-gossip" }
+connectome-node = { path = "../connectome-node" }
+connectome-runtime = { path = "../connectome-runtime" }
+connectome-session = { path = "../connectome-session" }
+connectome-relay = { path = "../connectome-relay" }
+tokio = { version = "1", features = ["full"] }
