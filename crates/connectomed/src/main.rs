@@ -4,7 +4,7 @@
 //! poll, cache persistence); the IPC accept loop is a blocking thread
 //! feeding the same state.
 
-use connectome_gossip::handle::PeerSource;
+use connectome_node::peers::RuntimePeers;
 use connectome_gossip::handle::{GossipConfig, GossipHandle};
 use connectome_node::endpoint::ProfileRuntime;
 use connectome_node::events::Bus;
@@ -99,16 +99,6 @@ fn main() {
     // whose profile it names and signs with that profile's key. The
     // ingest task OWNS the handles — no locking; IPC publish requests
     // arrive via the queue and are executed inside the same task.
-    struct RuntimePeers(Arc<ProfileRuntime>);
-    impl PeerSource for RuntimePeers {
-        fn peers(&self) -> Vec<connectome_session::session::SessionHandle> {
-            self.0
-                .peer_ids()
-                .iter()
-                .filter_map(|id| self.0.session_get(id))
-                .collect()
-        }
-    }
     let gossip_handles: Vec<(String, GossipHandle)> = runtimes
         .iter()
         .map(|(name, rt)| {
