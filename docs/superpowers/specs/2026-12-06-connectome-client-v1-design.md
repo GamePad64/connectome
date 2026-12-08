@@ -29,15 +29,15 @@ Costs accepted with D1:
 
 ## 3. Identity lifecycle
 
-The seed file is `{dir}/default.seed`. Its format is the same as connectomed profile seeds (`connectome-crypto::seedfile`: 72 bytes, owner-only permissions, strict load).
+The identity file is `{dir}/default.seed`. Its format is the same as connectomed profile identity files (`connectome-crypto::seedfile` over `connectome-crypto::pkcs8`): PKCS#8 OneAsymmetricKey, PEM `-----BEGIN PRIVATE KEY-----`, `privateKey = mldsaSeed‖edSeed` (RFC 10073 §4.2), owner-only permissions, strict load. The name keeps the `.seed` extension to match `Profile::load`/`create`, which hardcode `{name}.seed` today; the format inside is PEM, not the removed CTMSEED1 binary (standards migration, 2026-12-07 — old-format files stop loading by design; an identity created before that migration has no automatic path into the library).
 
 On `open`:
 
-1. File absent: `Profile::create` (exclusive create, mode 0600). This happens once per directory.
-2. File present: `Profile::load`. Group or other permission bits are refused.
-3. File present but unreadable or malformed: `OpenError::Seed`. **The library never regenerates a seed.** A silent regeneration replaces the identity with no signal to anyone.
+1. File absent: `Profile::create` (exclusive create, mode 0600, PKCS#8 PEM). This happens once per directory.
+2. File present: `Profile::load`. Group or other permission bits are refused; a wrong OID or a seed/publicKey mismatch is refused (`Pkcs8Error`).
+3. File present but unreadable or malformed: `OpenError::Seed`. **The library never regenerates an identity.** A silent regeneration replaces the identity with no signal to anyone.
 
-The crypto-ID is `Profile::crypto_id()`. It is stable across restarts (§9).
+The crypto-ID is `Profile::crypto_id()` — a cite over SHA-256(composite SPKI DER), RFC 10073. It is stable across restarts (§9).
 
 ## 4. Public surface
 
@@ -47,7 +47,7 @@ Crate `connectome-client`, layer 5. Depends on `connectome-node`, `connectome-ru
 pub struct Client { /* private */ }
 
 pub struct ClientConfig {
-    /// Application directory. Holds `default.seed` and `discovery-cache`.
+    /// Application directory. Holds `default.seed` (PKCS#8 PEM identity file) and `discovery-cache`.
     pub dir: PathBuf,
     /// UDP port for the QUIC endpoint. 0 = ephemeral (default).
     pub port: u16,
@@ -139,8 +139,8 @@ Two applications sharing one profile need a lock or a daemon. D1 avoids both.
 Security pins are mutation-tested. Each must fail when its guard is removed.
 
 - **Identity stable.** `open` twice on one directory yields the same `crypto_id`.
-- **Strict seed (pinned).** A group-readable seed gives `OpenError::Seed`. Removing the permission check must fail this test.
-- **No regeneration (pinned).** A corrupted seed gives `OpenError::Seed`, and the file bytes are unchanged afterwards. Removing the no-regenerate guard must fail this test.
+- **Strict seed (pinned).** A group-readable identity file gives `OpenError::Seed`. Removing the permission check must fail this test.
+- **No regeneration (pinned).** A corrupted identity file gives `OpenError::Seed`, and the file bytes are unchanged afterwards. Removing the no-regenerate guard must fail this test.
 - **Mode pinned.** The `RuntimeConfig` built by the client has `mode == Mode::Embed`.
 - **Loopback dial.** Two clients in one process. A dials B by crypto-ID with B's announce seeded into A's cache, the same pattern as `connectome-node/tests/dial.rs`. A gets a `Peer` and a message round-trips.
 - **Gossip.** A publishes on a topic. B, subscribed, receives the event once both are connected.
@@ -190,7 +190,7 @@ points are the template for the v2 IPC pipe:
 
 - **Q1. Peer channel shape (§7).** The message API is recommended. Owner decides.
 - **Q2. Inbound over relayed pipes.** A client node is not a relay. Whether it can be the responder of a relayed pipe without the relay role is unverified. Until the plan verifies it, v1 promises inbound over direct sessions only.
-- **Q3. Seed file name.** Fixed `default.seed` (recommended, since each application has one profile) or supplied by the application.
+- **Q3. Identity file name.** Fixed `default.seed` (recommended — matches `Profile::load`/`create`, which hardcode the `.seed` extension even though the content is PKCS#8 PEM since the 2026-12-07 standards migration; renaming to `default.pem` would mean touching `connectome-node`) or supplied by the application.
 - **Q4. v1 §6.1 text.** The owner updates it to match D1.
 
 ## 12. Compatibility
@@ -202,4 +202,4 @@ New crate. No wire change. `RuntimePeers` moves between crates with no behavior 
 - **Placeholders:** none beyond Q1 to Q4, which are marked open.
 - **Consistency:** D1 appears in §3 (per-directory seed) and §2 (costs). D2 appears in §5 and §8.1.
 - **Scope:** one plan's worth of work: the crate, the move of one adapter, and tests.
-- **Ambiguity:** the seed name is fixed as `default.seed` pending Q3. This is the only place a reader could pick two readings, and it is flagged.
+- **Ambiguity:** the identity-file name is fixed as `default.seed` pending Q3 (content is PKCS#8 PEM, §3). This is the only place a reader could pick two readings, and it is flagged.
