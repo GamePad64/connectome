@@ -48,8 +48,8 @@ impl fmt::Display for RecvError {
 impl std::error::Error for RecvError {}
 
 enum Arm {
-    Direct(SessionHandle),
-    Relayed(RelayedPipe),
+    Direct(Box<SessionHandle>),
+    Relayed(Box<RelayedPipe>),
 }
 
 pub struct Peer {
@@ -73,11 +73,11 @@ fn frame(payload: &[u8]) -> Result<Vec<u8>, SendError> {
 }
 
 impl Peer {
-    pub(crate) fn direct(handle: SessionHandle) -> Peer {
+    pub(crate) fn direct(handle: Box<SessionHandle>) -> Peer {
         Peer { arm: Arm::Direct(handle), poisoned: None, carry: Vec::new() }
     }
 
-    pub(crate) fn relayed(pipe: RelayedPipe) -> Peer {
+    pub(crate) fn relayed(pipe: Box<RelayedPipe>) -> Peer {
         Peer { arm: Arm::Relayed(pipe), poisoned: None, carry: Vec::new() }
     }
 
@@ -91,7 +91,7 @@ impl Peer {
 
     /// Send one framed message.
     pub async fn send(&mut self, payload: &[u8]) -> Result<(), SendError> {
-        if let Some(_) = &self.poisoned {
+        if self.poisoned.is_some() {
             return Err(SendError::Io(
                 self.poisoned.clone().unwrap_or_else(|| "poisoned".into()),
             ));

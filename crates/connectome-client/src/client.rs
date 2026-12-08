@@ -62,7 +62,6 @@ pub struct Client {
     bus: Arc<Bus>,
     gossip_tx: mpsc::UnboundedSender<GossipReq>,
     gossip_task: tokio::task::JoinHandle<()>,
-    secret: Arc<connectome_crypto::signature::CompositeSecretKey>,
 }
 
 impl Client {
@@ -117,10 +116,8 @@ impl Client {
         // subscribe requests arrive over the queue.
         let (gossip_tx, mut gossip_rx) = mpsc::unbounded_channel::<GossipReq>();
         let secret = Arc::new(rt.profile.secret.clone());
-        let secret_task = Arc::clone(&secret);
         let rt_gossip = Arc::clone(&rt);
         let gossip_task = tokio::spawn(async move {
-            let secret = secret_task;
             let mut gossip = GossipHandle::new(
                 Box::new(RuntimePeers(rt_gossip)),
                 GossipConfig::default(),
@@ -158,7 +155,6 @@ impl Client {
             bus,
             gossip_tx,
             gossip_task,
-            secret,
         })
     }
 
@@ -205,8 +201,8 @@ impl Client {
     /// Direct sessions and relayed pipes both surface as `Peer`.
     pub async fn dial(&self, id: &HashCite) -> Result<Peer, DialError> {
         match self.rt.dial(id, &self.bus).await? {
-            DialOutcome::Direct(h) => Ok(Peer::direct(*h)),
-            DialOutcome::Relayed(p) => Ok(Peer::relayed(*p)),
+            DialOutcome::Direct(h) => Ok(Peer::direct(h)),
+            DialOutcome::Relayed(p) => Ok(Peer::relayed(p)),
         }
     }
 

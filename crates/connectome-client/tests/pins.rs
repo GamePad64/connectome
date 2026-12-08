@@ -2,7 +2,7 @@
 //! its guard is removed — proven in Task 7.
 
 use connectome_client::{Client, ClientConfig, DialError, OpenError};
-use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{os::unix::fs::PermissionsExt, path::{Path, PathBuf}};
 
 fn tmpdir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("ctm-cli-{}-{}", tag, std::process::id()));
@@ -10,7 +10,7 @@ fn tmpdir(tag: &str) -> PathBuf {
     d
 }
 
-fn identity_path(dir: &PathBuf) -> PathBuf {
+fn identity_path(dir: &Path) -> PathBuf {
     dir.join("default.key")
 }
 
