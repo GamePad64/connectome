@@ -170,6 +170,48 @@ same assertions, new internals; none are deleted or weakened.
 remains true verbatim — this design was chosen precisely to keep
 it. The 68-hex invariant becomes 72-hex. CLAUDE.md "Current state"
 gains a row for this plan; STATUS.md gets the open-gap entry.
+(As-built correction: the wire cite size is unchanged — 34 B /
+68 hex / 55 base32 — because the COSE -16 varint is one byte;
+only the preimage changed.)
+
+## 6a. Posture note: NSA advisory PP-26-4956 (2026-12-01/02) and profile review triggers
+
+On 2026-12-01/02 NSA issued advisory PP-26-4956 ("Immediate Actions
+to Push Toward Post-Quantum") urging NSS operators to accelerate the
+CNSA 2.0 transition, citing "harvest now, decrypt later" and
+unpublished cryptanalysis claims by frontier AI companies against
+the discrete-log problem (~85-bit claimed work for 256-bit curves).
+Chrome will stop trusting ECDSA P-256 CA keys on 2027-03-15.
+
+Impact assessment for this design:
+
+- The composite verification law ("both halves, never either") is
+  unaffected by the attack class: a break of the discrete log does
+  not help against the mandatory ML-DSA half. The hybrid did its job
+  — Ed25519 is now the flagged half, ML-DSA-65 is the compensating
+  half. The direction of the insurance reversed, the strength did not.
+- The `mldsa65` TLS codepoint (0x0905) exists in IANA only via
+  draft-ietf-tls-mldsa-06 (`recommended: N`); the composite TLS
+  codepoint (draft-ietf-tls-composite-ml-dsa) is still unassigned
+  (0x0907–0x0910 "Unassigned" per the live registry, checked
+  2026-12-08). No action possible or needed until an RFC lands.
+- Deliberate non-change: we keep the composite profile rather than
+  switching to pure ML-DSA now. Both doubts point the same way —
+  Ed25519 is flagged but the risk is immature, ML-DSA is strong but
+  young; the hybrid covers both. Switching identity (wire break,
+  new crypto-IDs for every node) on an unpublished claim is not
+  justified.
+
+**Profile review triggers** — revisit the PqV1-vs-PqOnly profile
+choice when any of these fires:
+1. draft-ietf-tls-mldsa (or draft-ietf-tls-composite-ml-dsa)
+   becomes an RFC with a permanent IANA codepoint;
+2. the claimed ECC cryptanalysis is published and reproduced, or
+   further NIST/NSA guidance degrades 256-bit ECC formally;
+3. ML-DSA accumulates field years (e.g. by 2029–2030) with no
+   credible break, per NIST IR 8547's 2030 deprecation line.
+
+Until then the chosen profile is PqV1 (composite), by design.
 
 ## 7. Out of scope (separate plans, noted for coherence)
 
