@@ -1,7 +1,7 @@
 # connectome-client v1: embedded library (spec)
 
 **Date:** 2026-12-06
-**Status:** approved by owner 2026-12-08. D1 (per-app identity) confirmed 2026-12-06. Q1 (Peer message API), Q3 (fixed `default.seed`) decided per recommendation; Q2 stays as a plan-level verification duty (§11); Q4 (v1 §6.1 text) remains the owner's edit.
+**Status:** approved by owner 2026-12-08. D1 (per-app identity) confirmed 2026-12-06. Q1 (Peer message API), Q3+D4 (identity file fixed `default.key`, `.key`/PEM) decided 2026-12-08; Q2 stays as a plan-level verification duty (§11); Q4 (v1 §6.1 text) remains the owner's edit.
 **Parent:** connectome v1 design §6.1 and §6.3. §6.1's identity rule is amended by §2 here. Shared endpoint spec (2026-11-25) is the daemon path and is not used here.
 **Language:** English; conversation owner in Russian.
 
@@ -18,6 +18,7 @@ v1 is embedded only. Attach to connectomed, the C ABI, and PKCS#12 export are ou
 | D1 | Each application owns one profile. It is created on the application's first start and stored in the application's own directory. | Owner ruling, 2026-12-06 |
 | D2 | The node always runs in `Mode::Embed`. `Mode::Auto` is not offered. | §8.1 |
 | D3 | No daemon in v1. connectomed is not changed by this spec. | Owner: the daemon is a later optimization |
+| D4 | The library's identity file is `{dir}/default.key` — `.key` extension, PKCS#8 PEM inside. The client assembles `Profile` from public fields instead of `Profile::load`/`create` (which hardcode `.seed`). connectomed's `.seed` naming is untouched. | Owner ruling, 2026-12-08 |
 
 **D1 amends v1 §6.1.** That section says applications hold "no network identity of their own". It rejects two extremes: one system-wide ID (every context linkable, one seed compromise takes down every role) and an ID per application (multiplied discovery presence and key RAM). D1 takes the second extreme: a per-application ID answers the linkability and blast-radius reasons and pays the presence and RAM cost. Until §6.1 is updated, this spec is authoritative for embedded clients. connectomed's profile model is unchanged.
 
@@ -29,12 +30,12 @@ Costs accepted with D1:
 
 ## 3. Identity lifecycle
 
-The identity file is `{dir}/default.seed`. Its format is the same as connectomed profile identity files (`connectome-crypto::seedfile` over `connectome-crypto::pkcs8`): PKCS#8 OneAsymmetricKey, PEM `-----BEGIN PRIVATE KEY-----`, `privateKey = mldsaSeed‖edSeed` (RFC 10073 §4.2), owner-only permissions, strict load. The name keeps the `.seed` extension to match `Profile::load`/`create`, which hardcode `{name}.seed` today; the format inside is PEM, not the removed CTMSEED1 binary (standards migration, 2026-12-07 — old-format files stop loading by design; an identity created before that migration has no automatic path into the library).
+The identity file is `{dir}/default.key` (extension ruling by owner, 2026-12-08). Its format is the same as connectomed profile identity files (`connectome-crypto::seedfile` over `connectome-crypto::pkcs8`): PKCS#8 OneAsymmetricKey, PEM `-----BEGIN PRIVATE KEY-----`, `privateKey = mldsaSeed‖edSeed` (RFC 10073 §4.2), owner-only permissions, strict load. Because `Profile::load`/`create` hardcode the `{name}.seed` path, the client does **not** call them — it builds `Profile` directly from the struct's public fields (`name: "default"`, `secret` from `seedfile::generate_at`/`load_from` on the `.key` path, `cache: Mutex::new(DiscoveryCache::default())`). connectomed keeps `.seed`; the two extensions never meet.
 
 On `open`:
 
-1. File absent: `Profile::create` (exclusive create, mode 0600, PKCS#8 PEM). This happens once per directory.
-2. File present: `Profile::load`. Group or other permission bits are refused; a wrong OID or a seed/publicKey mismatch is refused (`Pkcs8Error`).
+1. File absent: `seedfile::generate_at` (exclusive create, mode 0600, PKCS#8 PEM) and assemble `Profile` from its result. This happens once per directory.
+2. File present: `seedfile::load_from`. Group or other permission bits are refused; a wrong OID or a seed/publicKey mismatch is refused (`Pkcs8Error`).
 3. File present but unreadable or malformed: `OpenError::Seed`. **The library never regenerates an identity.** A silent regeneration replaces the identity with no signal to anyone.
 
 The crypto-ID is `Profile::crypto_id()` — a cite over SHA-256(composite SPKI DER), RFC 10073. It is stable across restarts (§9).
@@ -47,7 +48,7 @@ Crate `connectome-client`, layer 5. Depends on `connectome-node`, `connectome-ru
 pub struct Client { /* private */ }
 
 pub struct ClientConfig {
-    /// Application directory. Holds `default.seed` (PKCS#8 PEM identity file) and `discovery-cache`.
+    /// Application directory. Holds `default.key` (PKCS#8 PEM identity file) and `discovery-cache`.
     pub dir: PathBuf,
     /// UDP port for the QUIC endpoint. 0 = ephemeral (default).
     pub port: u16,
@@ -190,7 +191,7 @@ points are the template for the v2 IPC pipe:
 
 - **Q1 — decided 2026-12-08.** Peer channel shape: the message API (§7).
 - **Q2 — open, plan-level duty.** Inbound over relayed pipes: a client node is not a relay. Whether it can be the responder of a relayed pipe without the relay role is unverified. Until the plan verifies it, v1 promises inbound over direct sessions only.
-- **Q3 — decided 2026-12-08.** Identity file name: fixed `default.seed` — matches `Profile::load`/`create`, which hardcode the `.seed` extension even though the content is PKCS#8 PEM since the 2026-12-07 standards migration; renaming to `default.pem` would mean touching `connectome-node`.
+- **Q3 — decided 2026-12-08, amended 2026-12-08 (D4).** Identity file name: fixed, extension `.key` — `default.key`. Content is PKCS#8 PEM (since the 2026-12-07 standards migration). `Profile::load`/`create` hardcode `.seed`, so the client assembles `Profile` from its public fields instead; connectomed's `.seed` naming is untouched.
 - **Q4 — owner's edit, pending.** v1 §6.1 text is updated by the owner to match D1.
 
 ## 12. Compatibility
@@ -202,4 +203,4 @@ New crate. No wire change. `RuntimePeers` moves between crates with no behavior 
 - **Placeholders:** none; §11 holds two decisions, one plan-level duty, and one owner edit.
 - **Consistency:** D1 appears in §3 (per-directory seed) and §2 (costs). D2 appears in §5 and §8.1.
 - **Scope:** one plan's worth of work: the crate, the move of one adapter, and tests.
-- **Ambiguity:** none open. The `default.seed` name-vs-PEM-content mismatch is decided (Q3) and flagged at both ends.
+- **Ambiguity:** none open. The `.key` name-vs-PEM-content pairing is decided (D4/Q3) and stated at both ends; the client bypasses `Profile::load`/`create` rather than renaming connectomed's `.seed`.

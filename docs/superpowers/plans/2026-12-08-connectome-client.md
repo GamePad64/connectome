@@ -4,7 +4,7 @@
 
 **Goal:** New crate `connectome-client`: a Rust library an application links to run a complete connectome node in-process — `Client::open` → `dial`/`publish`/`subscribe`, no daemon, install-and-work.
 
-**Architecture:** Thin facade over existing crates. `open` builds `Profile` (PKCS#8 PEM identity file, strict), `ProfileRuntime::bind`, `spawn_accept_loop`, `Runtime::build` with `Mode::Embed`, and one background gossip task owning a `GossipHandle` that also serves publish/subscribe requests from the client via an mpsc queue. `Peer` is a message API — the only shape shared by direct sessions (`open_stream`) and relayed pipes (`send_chunk`/`recv_chunk`).
+**Architecture:** Thin facade over existing crates. `open` builds `Profile` (PKCS#8 PEM identity file `{dir}/default.key`, strict), `ProfileRuntime::bind`, `spawn_accept_loop`, `Runtime::build` with `Mode::Embed`, and one background gossip task owning a `GossipHandle` that also serves publish/subscribe requests from the client via an mpsc queue. `Peer` is a message API — the only shape shared by direct sessions (`open_stream`) and relayed pipes (`send_chunk`/`recv_chunk`).
 
 **Tech Stack:** tokio 1, existing workspace crates `connectome-node` / `connectome-runtime` / `connectome-gossip` / `connectome-crypto` / `connectome-discovery`.
 
@@ -70,7 +70,7 @@ git commit -m "refactor(node): move RuntimePeers adapter from connectomed into c
 - Test: `crates/connectome-client/tests/open.rs`
 
 **Interfaces:**
-- Consumes: `connectome_node::profile::Profile::{load, create, crypto_id}` (signatures: `load(name: &str, dir: &Path) -> io::Result<Profile>`, `create(name: &str, dir: &Path) -> io::Result<Profile>`, `crypto_id(&self) -> HashCite`).
+- Consumes: `connectome_crypto::seedfile::{generate_at(path) -> io::Result<CompositeSecretKey>, load_from(path) -> io::Result<CompositeSecretKey>}`; `connectome_node::profile::Profile` — struct with public fields `{ name: String, secret: CompositeSecretKey, cache: Mutex<DiscoveryCache> }` (assembled directly; its `load`/`create` hardcode `.seed` and are bypassed — spec D4); `Profile::crypto_id(&self) -> HashCite`. `DiscoveryCache::default()` via `std::sync::Mutex`.
 - Produces:
   - `pub struct ClientConfig { pub dir: PathBuf, pub port: u16 }` with `Default` (`dir: PathBuf::new()`, `port: 0`).
   - `pub struct Client { /* private */ }`
@@ -139,7 +139,7 @@ tokio = { version = "1", features = ["full"] }
 `src/error.rs` — the `OpenError` enum exactly as in **Interfaces** (no `Stopped` construction site yet; the variant exists for Tasks 3–4).
 
 `src/client.rs` — `Client::open` does, in order (spec §5 steps 1–2; steps 3–5 land in Task 3):
-1. `Profile::create("default", &config.dir)` if `dir.join("default.seed")` is absent, else `Profile::load("default", &config.dir)` — map any error to `OpenError::Seed`. **No `create` fallback after a failed `load`** — the absence check happens once, before, so a corrupt file cannot trigger regeneration.
+1. Identity path is `dir.join("default.key")` (D4). If absent: `seedfile::generate_at(path)` → assemble `Profile { name: "default".into(), secret, cache: Mutex::new(DiscoveryCache::default()) }`. If present: `seedfile::load_from(path)` → same assembly. Map any error to `OpenError::Seed`. **No `generate_at` fallback after a failed `load_from`** — the absence check happens once, before, so a corrupt file cannot trigger regeneration.
 2. `ProfileRuntime::bind(profile, config.port)` — map to `OpenError::Bind`.
 3. Store `Arc<ProfileRuntime>` inside `Client` (private field `rt`, plus `crypto_id` accessor delegating to `rt.crypto_id()`).
 
@@ -346,7 +346,7 @@ fn tmpdir(tag: &str) -> PathBuf {
 }
 
 fn identity_path(dir: &PathBuf) -> PathBuf {
-    dir.join("default.seed")
+    dir.join("default.key")
 }
 
 #[tokio::test]
@@ -552,7 +552,7 @@ Expected: PASS on the pristine copy first.
 
 - [ ] **Step 2: Mutation 1 — permission check.** In `connectome-crypto/src/seedfile.rs` `load_from_tier_lenient`, delete the `if mode & 0o077 != 0` block body (make it pass-through). Run `strict_permissions_refused`. Expected: **FAIL**. Revert.
 
-- [ ] **Step 3: Mutation 2 — regeneration guard.** In `connectome-client/src/client.rs` `open`, replace the absent-then-load logic with unconditional `Profile::create` on load failure (`Profile::load(..).or_else(|_| Profile::create(..))`). Run `no_regeneration_on_corrupt`. Expected: **FAIL** (file bytes change). Revert.
+- [ ] **Step 3: Mutation 2 — regeneration guard.** In `connectome-client/src/client.rs` `open`, replace the absent-then-load logic with unconditional `seedfile::generate_at` on load failure (`seedfile::load_from(..).or_else(|_| seedfile::generate_at(..))` then assemble). Run `no_regeneration_on_corrupt`. Expected: **FAIL** (file bytes change). Revert.
 
 - [ ] **Step 4: Mutation 3 — mode pin.** In `connectome-client/src/client.rs` `open`, change `cfg.mode = Mode::Embed;` to `cfg.mode = Mode::Auto;` and weaken the `debug_assert` to always-true. Run `mode_is_embed_in_built_config` — note: with `Auto` the built config may still work embed-side if no daemon answers, so the pin's teeth come from the assert; confirm the test fails **because the assert fires** (panic in output), not by accident. If a daemon-free machine makes Auto pass the smoke, strengthen the assert in `open` to a hard error return (`OpenError::Runtime(BuildError::Malformed("client must run Mode::Embed".into())))` when `cfg.mode != Mode::Embed` — a release-mode-proof guard — and re-run. Expected: **FAIL**. Revert.
 
@@ -589,11 +589,11 @@ git commit -m "docs(client): mutation proofs for the three pins (perm, no-regen,
 - Consumes: the landed crate.
 - Produces: STATUS bookkeeping; a README with the five-call example.
 
-- [ ] **Step 1: README** — five-call example (`open` → `dial`/`publish`/`subscribe` → `shutdown`), the never-regenerates warning, and "the directory *is* the identity".
+- [ ] **Step 1: README** — five-call example (`open` → `dial`/`publish`/`subscribe` → `shutdown`), the never-regenerates warning, "the directory *is* the identity", and the file name: `{dir}/default.key` (PKCS#8 PEM).
 
 - [ ] **Step 2: STATUS row** — under "Done after plan 7":
 
-`| connectome-client v1 (embedded library) | <date> | spec 2026-12-06, Q1 message API + Q3 default.seed decided 2026-12-08; RuntimePeers moved to node; pins mutation-proven (Task 7) |`
+`| connectome-client v1 (embedded library) | <date> | spec 2026-12-06, Q1 message API + Q3/D4 identity file `default.key` decided 2026-12-08; RuntimePeers moved to node; pins mutation-proven (Task 7) |`
 
 - [ ] **Step 3: Final gates**
 
