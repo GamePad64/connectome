@@ -2,7 +2,7 @@
 //! first frame, anti-replay via transcript binding.
 
 use connectome_crypto::cryptoid::crypto_id;
-use connectome_crypto::signature::{CompositeSecretKey, generate_keypair, verify_list};
+use connectome_crypto::signature::{CompositeSecretKey, generate_keypair};
 use connectome_session::bind;
 use rand_core::UnwrapErr;
 
@@ -89,6 +89,10 @@ fn golden_vector_stability() {
     // sanity: the golden proof still verifies
     let id = crypto_id(&sk.public());
     assert!(bind::verify(&proof, &id, &th).is_ok());
-    // and the signature inside really is both-halves over our transcript
-    let _ = verify_list; // presence: mode-ii verification uses verify_list internally
+    // and the signature inside really is RFC 10073 over our transcript
+    // (mutation pin: half-tamper must fail verify)
+    let mut tampered = proof.clone();
+    let sig_start = tampered.len() - connectome_crypto::rfc10073::COMPOSITE_SIG;
+    tampered[sig_start] ^= 0xFF; // first ML-DSA sig byte
+    assert!(bind::verify(&tampered, &id, &th).is_err());
 }

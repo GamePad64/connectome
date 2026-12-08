@@ -16,6 +16,9 @@ pub mod cryptoid;
 #[cfg(feature = "gost")]
 pub mod gost;
 pub mod hashcite;
+#[cfg(feature = "alloc")]
+pub mod pkcs8;
+pub mod rfc10073;
 pub mod registry;
 pub mod signature;
 

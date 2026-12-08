@@ -8,7 +8,7 @@ rust-version.workspace = true
 [features]
 default = ["alloc", "std"]
 gost = ["dep:kuznyechik", "dep:streebog", "dep:getrandom", "dep:crypto-bigint"]
-alloc = ["dep:data-encoding"]
+alloc = ["dep:data-encoding", "dep:base64"]
 std = ["alloc", "dep:getrandom"]
 
 [dependencies]
@@ -22,6 +22,9 @@ rand_core.workspace = true
 data-encoding = { workspace = true, features = ["alloc"], optional = true }
 zeroize.workspace = true
 getrandom = { workspace = true, optional = true }
+# PKCS#8 PEM form (RFC 7468); used by the alloc-gated pkcs8 module only,
+# hence optional like data-encoding.
+base64 = { version = "0.22", default-features = false, features = ["alloc"], optional = true }
 # GOST profile (spec §11.1): national-standard suite, feature-gated like
 # e2e — never in the default build, MCU-grade builds strip it.
 kuznyechik = { version = "0.9", optional = true }
@@ -31,3 +34,5 @@ crypto-bigint = { version = "0.5", optional = true, default-features = false }
 [dev-dependencies]
 proptest.workspace = true
 data-encoding = { workspace = true, features = ["alloc"] }
+# RFC 10073 Appendix E KAT loader (tests only).
+serde_json = "1"

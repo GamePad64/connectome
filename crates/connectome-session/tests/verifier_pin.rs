@@ -4,7 +4,8 @@
 use connectome_crypto::cryptoid::crypto_id;
 use connectome_crypto::signature::generate_keypair;
 use connectome_session::cert;
-use connectome_session::verifier::ConnectomeClientCertVerifier;
+use connectome_session::composite_signer::{CompositeSigningKey, TLS_SIGN_CTX};
+use connectome_session::verifier::{verify_composite_certverify, ConnectomeClientCertVerifier};
 use rand_core::UnwrapErr;
 use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -14,17 +15,28 @@ fn rng() -> UnwrapErr<getrandom::SysRng> {
 }
 
 fn cert_of(key: &connectome_crypto::signature::CompositeSecretKey) -> CertificateDer<'static> {
-    let ck = cert::self_signed(key, 24);
-    ck.end_entity_cert().expect("one cert").clone().into_owned()
+    cert::self_signed(key)
 }
 
 #[test]
 fn embedded_key_roundtrips_through_certificate() {
     let (sk, _) = generate_keypair(&mut rng());
-    let ck = cert::self_signed(&sk, 24);
-    let der = ck.end_entity_cert().expect("one cert");
+    let der = cert::self_signed(&sk);
     let pk = cert::embedded_key(der.as_ref()).expect("both halves extract");
     assert_eq!(pk, sk.public());
+}
+
+#[test]
+fn cert_self_signature_is_composite_over_tbs() {
+    // Mutation pin: the cert's own signature must verify as RFC 10073
+    // over the exact TBS bytes; tamper breaks it.
+    let (sk, _) = generate_keypair(&mut rng());
+    let der = cert::self_signed(&sk).to_vec();
+    assert!(cert::verify_self_signature(&der));
+    let mut bad = der.clone();
+    let mid = bad.len() / 2;
+    bad[mid] ^= 0x01;
+    assert!(!cert::verify_self_signature(&bad));
 }
 
 #[test]
@@ -63,23 +75,32 @@ fn verifier_accepts_matching_cert() {
 }
 
 #[test]
-fn zero_hour_cert_parses_and_pin_is_window_independent() {
-    // The cert's validity window is coarse by documented trade (announce
-    // freshness, plan 3, is the real liveness signal). This pins that a
-    // 0-hour cert still parses back to the same key and that the pin is
-    // window-independent — the two properties the verifier guarantees.
-    let (a, _) = generate_keypair(&mut rng());
-    let a_id = crypto_id(&a.public());
-    let ck = cert::self_signed(&a, 0);
-    let der = ck.end_entity_cert().unwrap().clone().into_owned();
-    assert_eq!(cert::embedded_key(&der).unwrap(), a.public());
-    let verifier = ConnectomeClientCertVerifier::new(a_id);
-    let res = verifier.verify_server_cert(
-        &der,
-        &[],
-        &ServerName::try_from("localhost".to_string()).unwrap(),
-        &[],
-        UnixTime::now(),
+fn composite_certverify_verified_by_content_scheme_ignored() {
+    // Mutation pin (Review Focus 4): the verifier checks the RFC 10073
+    // signature content and NEVER matches the scheme octets for meaning.
+    // A DigitallySignedStruct whose scheme field is a different
+    // private-use value must verify identically.
+    let (sk, _) = generate_keypair(&mut rng());
+    let der = cert::self_signed(&sk);
+    let key = CompositeSigningKey(sk);
+    let msg = b"constructed-certificate-verify-message";
+    let signer = rustls::sign::SigningKey::choose_scheme(
+        &key,
+        &[rustls::SignatureScheme::ECDSA_NISTP256_SHA256],
+    )
+    .expect("signer");
+    let sig = rustls::sign::Signer::sign(signer.as_ref(), msg).expect("sign");
+    let scheme = rustls::sign::Signer::scheme(signer.as_ref());
+    // Scheme octets carry no meaning: pass two different values, same
+    // verdict — only the signature content decides.
+    assert!(verify_composite_certverify(der.as_ref(), msg, scheme, &sig).is_ok());
+    assert!(
+        verify_composite_certverify(der.as_ref(), msg, rustls::SignatureScheme::Unknown(0xDE03), &sig)
+            .is_ok(),
+        "scheme octets are not matched for meaning"
     );
-    assert!(res.is_ok(), "pin is window-independent by documented trade");
+    let mut tampered = sig.clone();
+    tampered[0] ^= 0xFF;
+    assert!(verify_composite_certverify(der.as_ref(), msg, scheme, &tampered).is_err());
+    let _ = TLS_SIGN_CTX;
 }

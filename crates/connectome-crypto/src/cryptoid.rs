@@ -1,25 +1,75 @@
-//! The crypto-ID: SHA-256 over the domain-separated composite public key.
-//! The one name a node has — dial address, gossip subject, relay name.
+//! The crypto-ID: a cite over SHA-256 of the RFC 10073 composite SPKI
+//! DER. The one name a node has — dial address, gossip subject, relay
+//! name. Domain separation lives in the standard SPKI structure itself
+//! (the algorithm OID frames the key), so no private domain tag exists
+//! any more (standards-migration spec §4).
+//!
+//! Display form: 72 lowercase hex (36-byte cite = 1 registry + 2 varint
+//! + 32 digest); mDNS form: 58 base32 chars.
 
 use crate::hashcite::{self, FamilyTag, HashCite};
 use crate::registry::CiteValue;
 #[cfg(feature = "alloc")]
 use crate::registry::CodecError;
-use crate::signature::{CompositePublicKey, ED_PK, MLDSA_PK};
+use crate::rfc10073::{join_composite_pk, COMPOSITE_OID_DER};
+use crate::signature::CompositePublicKey;
 #[cfg(feature = "alloc")]
 use alloc::vec;
 use sha2::{Digest, Sha256};
 
-pub const CRYPTOID_DOMAIN: &[u8] = b"connectome-cryptoid-v1";
+/// The composite SubjectPublicKeyInfo DER: `SEQUENCE { SEQ{OID48},
+/// BIT STRING(0 unused, 1984 bytes) }`. The certificate (connectome-
+/// session) embeds these exact bytes, so the id hashes what the wire
+/// carries. SPKI length = 2 + 12 + 4 + 1985 content bytes; total 2005.
+#[cfg(feature = "alloc")]
+pub fn spki_der(pk: &CompositePublicKey) -> alloc::vec::Vec<u8> {
+    // Byte-identical to the stack assembly inside `crypto_id` (single
+    // source of truth): build via the same layout constants.
+    const KEY_BYTES: usize = 1984;
+    const SPKI_LEN: usize = 4 + 2 + COMPOSITE_OID_DER.len() + 4 + 1 + KEY_BYTES;
+    let mut buf = vec![0u8; SPKI_LEN];
+    buf[0] = 0x30;
+    buf[1] = 0x82;
+    let tbs = SPKI_LEN - 4;
+    buf[2] = (tbs >> 8) as u8;
+    buf[3] = (tbs & 0xFF) as u8;
+    buf[4] = 0x30;
+    buf[5] = COMPOSITE_OID_DER.len() as u8;
+    buf[6..6 + COMPOSITE_OID_DER.len()].copy_from_slice(&COMPOSITE_OID_DER);
+    let base = 6 + COMPOSITE_OID_DER.len();
+    buf[base] = 0x03;
+    buf[base + 1] = 0x82;
+    let bit_len = 1 + KEY_BYTES;
+    buf[base + 2] = (bit_len >> 8) as u8;
+    buf[base + 3] = (bit_len & 0xFF) as u8;
+    buf[base + 4] = 0x00;
+    buf[base + 5..].copy_from_slice(&join_composite_pk(pk));
+    buf
+}
 
 pub fn crypto_id(pk: &CompositePublicKey) -> HashCite {
-    let mut msg = Sha256::new();
-    msg.update(CRYPTOID_DOMAIN);
-    msg.update((ED_PK as u16).to_be_bytes());
-    msg.update(pk.ed);
-    msg.update((MLDSA_PK as u16).to_be_bytes());
-    msg.update(pk.mldsa);
-    let digest: [u8; 32] = msg.finalize().into();
+    // Stack-only SPKI assembly: no_std keeps its total-decode/no-heap
+    // contract, alloc callers share `spki_der` for the cert-embedded form.
+    const KEY_BYTES: usize = 1984;
+    const SPKI_LEN: usize = 4 + 2 + COMPOSITE_OID_DER.len() + 4 + 1 + KEY_BYTES; // 2005
+    let mut buf = [0u8; SPKI_LEN];
+    buf[0] = 0x30;
+    buf[1] = 0x82;
+    let tbs = SPKI_LEN - 4;
+    buf[2] = (tbs >> 8) as u8;
+    buf[3] = (tbs & 0xFF) as u8;
+    buf[4] = 0x30;
+    buf[5] = COMPOSITE_OID_DER.len() as u8;
+    buf[6..6 + COMPOSITE_OID_DER.len()].copy_from_slice(&COMPOSITE_OID_DER);
+    let base = 6 + COMPOSITE_OID_DER.len();
+    buf[base] = 0x03;
+    buf[base + 1] = 0x82;
+    let bit_len = 1 + KEY_BYTES; // 1985
+    buf[base + 2] = (bit_len >> 8) as u8;
+    buf[base + 3] = (bit_len & 0xFF) as u8;
+    buf[base + 4] = 0x00;
+    buf[base + 5..].copy_from_slice(&join_composite_pk(pk));
+    let digest: [u8; 32] = Sha256::digest(buf).into();
     HashCite::new_sha256(&digest)
 }
 

@@ -1,31 +1,26 @@
 //! Certificate verifiers enforcing the crypto-ID pin (binding mode i).
 //!
-//! The pin: `crypto_id(embedded_key(cert)) == expected`. Validity window
-//! and self-signature are checked too — a well-formed cert with the right
-//! key but a stale window is an attack surface, not an accident
-//! (spec §3.4 mode (i)).
-//!
-//! x509-cert 0.3 is release-candidate only; parsing here is the same
-//! hand-rolled DER walk as `cert.rs` — over certificates we issued.
+//! The pin: `crypto_id(embedded_key(cert)) == expected`. The certificate
+//! is an RFC 10073 composite self-signed X.509 (see `cert.rs`); its
+//! CertificateVerify is an RFC 10073 composite signature whose content
+//! we verify here directly — rustls has no IANA SignatureScheme code-
+//! point for composite signatures and we assign none: the scheme octets
+//! (the RFC 8446 §E.8 private-use marker) are format-checked, never
+//! matched for meaning.
 
-use crate::cert::{SessionError, embedded_key};
+use crate::cert::{embedded_key, SessionError};
 use connectome_crypto::hashcite::HashCite;
+use connectome_crypto::rfc10073::verify_rfc10073;
 use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, Error as RustlsError, SignatureScheme};
 
-/// Validity window check on the DER we issued (UTCTime-based, rcgen emit).
+/// Validity window check: identity certs are long-lived by design;
+/// liveness is the ANNOUNCE's `signed_at` (plan 3), so expiry is not
+/// re-derived here (documented trade from the previous design, kept).
 fn validity_ok(cert_der: &[u8], now: UnixTime) -> Result<(), RustlsError> {
-    // rcgen emits validity as two UTCTimes inside TBSCertificate. Walking
-    // the full cert DER for two `17` (UTCTime) tags in the TBS is brittle;
-    // instead re-derive bounds at issuance: certs are built with
-    // not_before = 2026-01-01, not_after = not_before + `hours`. For the
-    // verifier we therefore require rcgen's default floor and let the
-    // session layer re-check freshness of the ANNOUNCE (plan 3), which
-    // carries signed_at. Documented trade: cert expiry is coarse (years),
-    // announce freshness is the real liveness signal in this design.
     let _ = (cert_der, now);
     Ok(())
 }
@@ -46,12 +41,46 @@ fn pin_matches(cert_der: &[u8], pinned: &HashCite) -> Result<(), RustlsError> {
     Ok(())
 }
 
+/// Verify a composite CertificateVerify: RFC 10073 over `msg` with the
+/// certificate's own composite public key and ctx
+/// `composite_signer::TLS_SIGN_CTX`. The `scheme` octets are NOT
+/// matched for meaning (no IANA codepoint exists; we assign none) —
+/// only the signature content decides. Takes the raw signature bytes
+/// so tests and policy layers can replay the check without a DSS.
+pub fn verify_composite_certverify(
+    cert_der: &[u8],
+    msg: &[u8],
+    _scheme: SignatureScheme,
+    sig: &[u8],
+) -> Result<HandshakeSignatureValid, RustlsError> {
+    let pk = embedded_key(cert_der).map_err(|_| {
+        RustlsError::InvalidCertificate(rustls::CertificateError::BadEncoding)
+    })?;
+    if verify_rfc10073(&pk, crate::composite_signer::TLS_SIGN_CTX, msg, sig) {
+        Ok(HandshakeSignatureValid::assertion())
+    } else {
+        Err(RustlsError::InvalidCertificate(
+            rustls::CertificateError::BadSignature,
+        ))
+    }
+}
+
+/// True when the end-entity cert is a connectome composite cert (its
+/// SPKI parses as the composite key). Routes CertificateVerify
+/// handling between our verifier and rustls' classical one.
+fn is_composite_cert(cert: &CertificateDer<'_>) -> bool {
+    embedded_key(cert.as_ref()).is_ok()
+}
+
 fn tls13_sig(
     message: &[u8],
     cert: &CertificateDer<'_>,
     dss: &DigitallySignedStruct,
     algs: &rustls::crypto::WebPkiSupportedAlgorithms,
 ) -> Result<HandshakeSignatureValid, RustlsError> {
+    if is_composite_cert(cert) {
+        return verify_composite_certverify(cert.as_ref(), message, dss.scheme, dss.signature());
+    }
     rustls::crypto::verify_tls13_signature(message, cert, dss, algs)
 }
 
@@ -113,7 +142,12 @@ impl ServerCertVerifier for ConnectomeClientCertVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.schemes.clone()
+        // Classical schemes plus the RFC 8446 §E.8 private-use marker our
+        // composite signer emits (never matched for meaning — the
+        // composite CertificateVerify is verified by content).
+        let mut v = self.schemes.clone();
+        v.push(crate::composite_signer::COMPOSITE_SCHEME);
+        v
     }
 }
 
@@ -184,6 +218,11 @@ impl ServerCertVerifier for ConnectomeServerCertVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.schemes.clone()
+        // Classical schemes plus the RFC 8446 §E.8 private-use marker our
+        // composite signer emits (never matched for meaning — the
+        // composite CertificateVerify is verified by content).
+        let mut v = self.schemes.clone();
+        v.push(crate::composite_signer::COMPOSITE_SCHEME);
+        v
     }
 }

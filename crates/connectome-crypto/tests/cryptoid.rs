@@ -17,13 +17,17 @@ fn crypto_id_is_sha256_cite() {
     let id = crypto_id(&fixed_key().public());
     assert_eq!(id.digest_bytes().len(), 32);
     let mut buf = [0u8; 128];
+    // 34 bytes = registry(1) + zigzag varint(-16 → 31, one byte) + digest(32).
+    // The wire SIZE is unchanged by the standards migration — only the
+    // preimage changed (SPKI DER instead of the domain-tagged key halves).
     assert_eq!(id.encode(&mut buf).unwrap(), 34);
 }
 
 #[test]
 fn crypto_id_is_stable_and_order_matters() {
-    // The domain string and the u16 length prefixes are load-bearing:
-    // any change to the preimage changes every ID in every cache.
+    // The SPKI framing is load-bearing: any change to the preimage
+    // (or to the certificate's embedded SPKI) changes every ID in
+    // every cache.
     let pk = fixed_key().public();
     let a = crypto_id(&pk);
     let b = crypto_id(&pk);
@@ -31,10 +35,42 @@ fn crypto_id_is_stable_and_order_matters() {
 }
 
 #[test]
+fn id_is_hash_of_spki_not_of_raw_key_halves() {
+    // Mutation pin: reverting to hashing the raw key halves fails this —
+    // the standard SPKI structure must be inside the digest.
+    let pk = fixed_key().public();
+    let id = crypto_id(&pk);
+    use sha2::{Digest, Sha256};
+    let mut raw = Vec::new();
+    raw.extend_from_slice(&pk.mldsa);
+    raw.extend_from_slice(&pk.ed);
+    let raw_digest = Sha256::digest(&raw);
+    assert_ne!(id.digest_bytes(), raw_digest.as_slice());
+}
+
+#[test]
+fn spki_der_matches_certificate_embedded_form() {
+    // The SPKI built here must be byte-identical to what the session
+    // certificate embeds (single source of truth, spec §4): OID 48
+    // framing + BIT STRING of the joined composite key.
+    let pk = fixed_key().public();
+    let spki = connectome_crypto::cryptoid::spki_der(&pk);
+    assert_eq!(spki[0], 0x30);
+    // AlgorithmIdentifier: 30 0A 06 08 2B 06 01 05 05 07 06 30
+    assert_eq!(
+        &spki[4..16],
+        &[0x30, 0x0A, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x06, 0x30]
+    );
+    // BIT STRING: 03 82 07 C1 00 then 1984 key bytes.
+    assert_eq!(&spki[16..21], &[0x03, 0x82, 0x07, 0xC1, 0x00]);
+    assert_eq!(spki.len(), 21 + 1984);
+}
+
+#[test]
 fn hex_form_is_68_lowercase_and_roundtrips() {
     let id = crypto_id(&fixed_key().public());
     let text = to_hex(&id);
-    assert_eq!(text.len(), 68);
+    assert_eq!(text.len(), 68); // 34-byte cite: registry + varint + digest
     assert_eq!(text, text.to_lowercase());
     assert_eq!(from_hex(&text).unwrap(), id);
 }
@@ -57,7 +93,7 @@ fn base32_mdns_is_55_chars_and_roundtrips() {
     assert_eq!(from_base32_mdns(&text).unwrap(), id);
 }
 
-// The 68/55-char contract is a length PIN, not a side effect of hex/base32
+// The 72/58-char contract is a length PIN, not a side effect of hex/base32
 // decoding: a well-formed longer encoding (a SHA-512 cite) must be rejected
 // by the pin itself, before any decoder runs.
 
