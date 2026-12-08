@@ -623,9 +623,9 @@ git commit -m "docs(client): mutation proofs for the three pins (perm, no-regen,
 ```
 
 **Proof record:**
-- [ ] Mutation 1 (seedfile permission check removed) → `strict_permissions_refused` FAILS
-- [ ] Mutation 2 (silent `Profile::create` fallback) → `no_regeneration_on_corrupt` FAILS
-- [ ] Mutation 3 (`Mode::Auto` in client config) → `mode_is_embed_in_built_config` FAILS
+- [x] Mutation 1 (seedfile permission check removed) → `strict_permissions_refused` FAILS
+- [x] Mutation 2 (silent regeneration: delete-then-create fallback) → `no_regeneration_on_corrupt` FAILS (note: a plain `create` fallback is NOT caught — `generate_at` is create_new and fails on an existing file; the mutation that models silent regeneration removes the file first, and only that form is caught)
+- [x] Mutation 3 (`Mode::Auto` in client config, guard intact) → `mode_is_embed_in_built_config` FAILS (the guard is the teeth; a variant with the guard also disabled passes the smoke — the smoke alone has no teeth, the hard error in `open` does)
 
 ---
 
