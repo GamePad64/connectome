@@ -66,3 +66,27 @@ async fn unknown_id_is_no_candidates() {
     assert_eq!(c.dial(&ghost).await.err().unwrap(), DialError::NoCandidates);
     c.shutdown().await;
 }
+
+#[tokio::test]
+async fn legacy_seed_file_refuses_instead_of_regenerating() {
+    // I1: a pre-.key default.seed must produce a visible failure, not
+    // a silently minted new identity (spec: rename to migrate).
+    let dir = tmpdir("legacy");
+    let first = Client::open(ClientConfig { dir: dir.clone(), port: 0 }).await;
+    eprintln!("LEGACY-DEBUG2: first open: {:?}", first.as_ref().map(|_| "ok").map_err(|e| e.to_string()));
+    let _ = first.unwrap();
+    // Simulate the upgrade: identity under the old name only.
+    let new = identity_path(&dir);
+    let old = dir.join("default.seed");
+    std::fs::rename(&new, &old).unwrap();
+    match Client::open(ClientConfig { dir: dir.clone(), port: 0 }).await {
+        Err(OpenError::Seed(e)) => {
+            assert!(e.to_string().contains("rename"), "hint required: {e}");
+        }
+        Err(e) => panic!("expected Seed refusal, got {e:?}"),
+        Ok(_) => panic!("legacy .seed must not silently mint a new identity"),
+    }
+    // And the file is untouched (no new default.key appeared).
+    assert!(!dir.join("default.key").exists(), "no regeneration");
+    std::fs::remove_dir_all(&dir).ok();
+}

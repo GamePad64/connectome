@@ -14,6 +14,7 @@ use connectome_node::peers::RuntimePeers;
 use connectome_node::profile::Profile;
 use connectome_runtime::config::{Mode, RuntimeConfig};
 use connectome_discovery::announce::Announce;
+use std::sync::atomic::{AtomicBool, Ordering};
 use connectome_node::dial::{DialError, DialOutcome};
 use connectome_runtime::runtime::{Handle, Runtime};
 use crate::peer::Peer;
@@ -53,9 +54,13 @@ enum GossipReq {
     },
 }
 
-/// Inboxes by encoded crypto-ID: senders live here; `dial` inserts
-/// its pair, the accept loops route frames through it.
-type InboxMap = std::collections::HashMap<Vec<u8>, mpsc::UnboundedSender<Vec<u8>>>;
+/// Inbox entry: sender + the owning Peer's closed flag (a second
+/// dial to the same peer flips the old flag, so the replaced Peer's
+/// next call reports closed instead of hanging).
+type InboxEntry = (mpsc::UnboundedSender<Vec<u8>>, Arc<AtomicBool>);
+/// Inboxes by encoded crypto-ID: `dial` inserts its pair, the accept
+/// loops route frames through the sender.
+type InboxMap = std::collections::HashMap<Vec<u8>, InboxEntry>;
 
 /// Not `Clone`; `shutdown` consumes it.
 pub struct Client {
@@ -72,7 +77,23 @@ impl Client {
     /// Identity lifecycle (spec §3): create once per directory, strict
     /// load, never regenerate. Then the runtime assembly (spec §5).
     pub async fn open(config: ClientConfig) -> Result<Client, OpenError> {
+        if config.dir.as_os_str().is_empty() {
+            return Err(OpenError::Seed(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "ClientConfig::dir is empty: name the application directory explicitly",
+            )));
+        }
         let path = config.dir.join("default.key");
+        let legacy = config.dir.join("default.seed");
+        if !path.exists() && legacy.exists() {
+            // The .key rename is deliberate (D4): a silent new
+            // identity would replace the user's crypto-ID. Refuse and
+            // name the migration.
+            return Err(OpenError::Seed(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "found default.seed (pre-.key identity): rename it to default.key to migrate",
+            )));
+        }
         let profile = if path.exists() {
             Profile::load("default", &config.dir)
         } else {
@@ -127,8 +148,10 @@ impl Client {
             Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
         // Inbound gossip events, demuxed by the accept loop, consumed
         // by the gossip task's ingest path.
-        let (gossip_in_tx, mut gossip_in_rx) =
-            mpsc::unbounded_channel::<connectome_gossip::event::Event>();
+        let (gossip_in_tx, mut gossip_in_rx) = mpsc::unbounded_channel::<(
+            connectome_gossip::event::Event,
+            connectome_session::session::SessionHandle,
+        )>();
         {
             let inboxes_loop = Arc::clone(&inboxes);
             let rt_loop = Arc::clone(&rt);
@@ -148,10 +171,10 @@ impl Client {
                         // §10: v1 promises inbound over direct
                         // sessions only).
                         let (inbox_tx, _drop_rx) = mpsc::unbounded_channel();
-                        inboxes_loop
-                            .lock()
-                            .expect("inboxes")
-                            .insert(key.clone(), inbox_tx);
+                        inboxes_loop.lock().expect("inboxes").insert(
+                            key.clone(),
+                            (inbox_tx, Arc::new(AtomicBool::new(false))),
+                        );
                     }
                     // The framed-read loop for this session.
                     let rt = Arc::clone(&rt_loop);
@@ -167,7 +190,19 @@ impl Client {
                                 break; // session gone
                             };
                             let conn = handle.connection().clone();
+                            let session_handle = handle.clone();
                             let Ok((_tx, mut rx)) = conn.accept_bi().await else {
+                                // Session down: drop the inbox entry and
+                                // flag the Peer closed so recv returns
+                                // Ok(None) instead of hanging.
+                                if let Some((sender, flag)) =
+                                    inboxes.lock().expect("inboxes").remove(&session_key)
+                                {
+                                    flag.store(true, Ordering::Relaxed);
+                                    // Sentinel: wakes a parked recv even
+                                    // if the queue was empty.
+                                    let _ = sender.send(Vec::new());
+                                }
                                 break; // session down
                             };
                             let mut len = [0u8; 4];
@@ -186,7 +221,7 @@ impl Client {
                             let (tag, body) = frame.split_first().expect("n >= 1");
                             match *tag {
                                 crate::peer::PEER_MSG => {
-                                    if let Some(inbox_tx) =
+                                    if let Some((inbox_tx, _)) =
                                         inboxes.lock().expect("inboxes").get(&session_key)
                                     {
                                         let _ = inbox_tx.send(body.to_vec());
@@ -195,7 +230,8 @@ impl Client {
                                 connectome_gossip::GOSSIP_EVENT => {
                                     match connectome_gossip::event::decode(body) {
                                         Ok(event) => {
-                                            let _ = gossip_in_tx.send(event);
+                                            let _ =
+                                                gossip_in_tx.send((event, session_handle.clone()));
                                         }
                                         Err(e) => {
                                             eprintln!("client: bad gossip event: {e:?}");
@@ -229,8 +265,8 @@ impl Client {
                         gossip.flush_outgoing().await;
                     }
                     ev = gossip_in_rx.recv() => {
-                        let Some(event) = ev else { break };
-                        gossip.ingest_event(event, None);
+                        let Some((event, source)) = ev else { break };
+                        gossip.ingest_event(event, Some(&source));
                     }
                     req = gossip_rx.recv() => {
                         let Some(req) = req else { break }; // sender dropped: stop
@@ -301,20 +337,25 @@ impl Client {
     /// One dial attempt (spec §4: the application owns retry policy).
     /// Direct sessions and relayed pipes both surface as `Peer`.
     pub async fn dial(&self, id: &HashCite) -> Result<Peer, DialError> {
-        // Pre-insert this session's inbox so the PeerUp-driven accept
-        // loop (spawned by the responder's client) can route inbound
-        // frames even before dial returns.
-        let (inbox_tx, inbox_rx) = mpsc::unbounded_channel();
         let mut key = [0u8; 66];
         let n = id.encode(&mut key).expect("cite");
-        self.inboxes
-            .lock()
-            .expect("inboxes")
-            .insert(key[..n].to_vec(), inbox_tx);
+        let key = key[..n].to_vec();
+        // A live inbox means a Peer to this peer already exists (a
+        // second dial short-circuits to the same live session). The
+        // new Peer takes over the session's inbound frames; the old
+        // Peer's closed flag flips so its next recv/send reports a
+        // closed peer instead of hanging forever.
+        let (inbox_tx, inbox_rx) = mpsc::unbounded_channel();
+        let closed = Arc::new(AtomicBool::new(false));
+        if let Some((_, old_closed)) =
+            self.inboxes.lock().expect("inboxes").insert(key.clone(), (inbox_tx, Arc::clone(&closed)))
+        {
+            old_closed.store(true, Ordering::Relaxed);
+        }
         match self.rt.dial(id, &self.bus).await? {
-            DialOutcome::Direct(h) => Ok(Peer::direct(h, inbox_rx)),
+            DialOutcome::Direct(h) => Ok(Peer::direct(h, inbox_rx, closed)),
             DialOutcome::Relayed(p) => {
-                self.inboxes.lock().expect("inboxes").remove(&key[..n].to_vec());
+                self.inboxes.lock().expect("inboxes").remove(&key);
                 Ok(Peer::relayed(p))
             }
         }

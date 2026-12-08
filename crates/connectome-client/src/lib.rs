@@ -5,7 +5,7 @@ pub mod client;
 pub mod error;
 pub mod peer;
 pub use client::{Client, ClientConfig, Subscription};
-pub use peer::{Peer, RecvError, SendError, MAX_MESSAGE};
+pub use peer::{Peer, PEER_MSG, RecvError, SendError, MAX_MESSAGE};
 pub use connectome_crypto::hashcite::HashCite;
 pub use connectome_node::dial::DialError;
 pub use error::OpenError;

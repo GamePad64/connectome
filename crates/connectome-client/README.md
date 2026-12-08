@@ -35,6 +35,10 @@ The application's directory **is** its identity:
   first `open` (mode 0600, strict load).
 - `{dir}/discovery-cache` — the discovery cache, persisted on shutdown.
 
+One live `Peer` per peer id: a second `dial` to the same peer takes
+over the session's inbound frames, and the old `Peer`'s next call
+reports the peer as closed (`recv` → `Ok(None)`, `send` → `SendError::Closed`).
+
 The library **never regenerates** an identity. If `default.key` is
 corrupt or unreadable, `Client::open` fails with `OpenError::Seed` —
 back up the file, or accept the new identity a fresh directory brings.
