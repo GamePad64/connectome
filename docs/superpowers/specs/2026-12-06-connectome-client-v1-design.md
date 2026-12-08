@@ -1,7 +1,7 @@
 # connectome-client v1: embedded library (spec)
 
 **Date:** 2026-12-06
-**Status:** draft for owner review. D1 (per-app identity) confirmed by owner 2026-12-06. Q1–Q4 open (§11). Spec not yet approved as a whole; no plan yet.
+**Status:** approved by owner 2026-12-08. D1 (per-app identity) confirmed 2026-12-06. Q1 (Peer message API), Q3 (fixed `default.seed`) decided per recommendation; Q2 stays as a plan-level verification duty (§11); Q4 (v1 §6.1 text) remains the owner's edit.
 **Parent:** connectome v1 design §6.1 and §6.3. §6.1's identity rule is amended by §2 here. Shared endpoint spec (2026-11-25) is the daemon path and is not used here.
 **Language:** English; conversation owner in Russian.
 
@@ -186,12 +186,12 @@ points are the template for the v2 IPC pipe:
   features — a reminder that daemon-feature skew is real; v2 wire versioning
   must assume it.
 
-## 11. Open questions
+## 11. Decided and open questions
 
-- **Q1. Peer channel shape (§7).** The message API is recommended. Owner decides.
-- **Q2. Inbound over relayed pipes.** A client node is not a relay. Whether it can be the responder of a relayed pipe without the relay role is unverified. Until the plan verifies it, v1 promises inbound over direct sessions only.
-- **Q3. Identity file name.** Fixed `default.seed` (recommended — matches `Profile::load`/`create`, which hardcode the `.seed` extension even though the content is PKCS#8 PEM since the 2026-12-07 standards migration; renaming to `default.pem` would mean touching `connectome-node`) or supplied by the application.
-- **Q4. v1 §6.1 text.** The owner updates it to match D1.
+- **Q1 — decided 2026-12-08.** Peer channel shape: the message API (§7).
+- **Q2 — open, plan-level duty.** Inbound over relayed pipes: a client node is not a relay. Whether it can be the responder of a relayed pipe without the relay role is unverified. Until the plan verifies it, v1 promises inbound over direct sessions only.
+- **Q3 — decided 2026-12-08.** Identity file name: fixed `default.seed` — matches `Profile::load`/`create`, which hardcode the `.seed` extension even though the content is PKCS#8 PEM since the 2026-12-07 standards migration; renaming to `default.pem` would mean touching `connectome-node`.
+- **Q4 — owner's edit, pending.** v1 §6.1 text is updated by the owner to match D1.
 
 ## 12. Compatibility
 
@@ -199,7 +199,7 @@ New crate. No wire change. `RuntimePeers` moves between crates with no behavior 
 
 ## 13. Self-review
 
-- **Placeholders:** none beyond Q1 to Q4, which are marked open.
+- **Placeholders:** none; §11 holds two decisions, one plan-level duty, and one owner edit.
 - **Consistency:** D1 appears in §3 (per-directory seed) and §2 (costs). D2 appears in §5 and §8.1.
 - **Scope:** one plan's worth of work: the crate, the move of one adapter, and tests.
-- **Ambiguity:** the identity-file name is fixed as `default.seed` pending Q3 (content is PKCS#8 PEM, §3). This is the only place a reader could pick two readings, and it is flagged.
+- **Ambiguity:** none open. The `default.seed` name-vs-PEM-content mismatch is decided (Q3) and flagged at both ends.
