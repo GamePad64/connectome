@@ -16,6 +16,16 @@ use rustls::{SignatureAlgorithm, SignatureScheme};
 /// TLS CertificateVerify ctx (connectome domain via the RFC's ctx param).
 pub const TLS_SIGN_CTX: &[u8] = b"connectome-tls13";
 /// RFC 8446 §E.8 private-use marker; never matched for meaning.
+///
+/// Migration path (checked against the live IANA registry 2026-12-08):
+/// draft-ietf-tls-composite-ml-dsa (TLS WG, active) will assign a real
+/// codepoint for `mldsa65_ed25519` once it becomes an RFC — the
+/// 0x0907–0x0910 range is still "Unassigned" and draft values are not
+/// yet pinned. When that lands: swap this constant for the registry
+/// value and start matching it; verification is scheme-agnostic by
+/// construction (pinned by `composite_certverify_verified_by_content_
+/// scheme_ignored`), so the swap is wire-compatible for senders
+/// immediately and for receivers once both sides update.
 pub const COMPOSITE_SCHEME: SignatureScheme = SignatureScheme::Unknown(0xFE00);
 
 /// A [`SigningKey`] over a [`CompositeSecretKey`].
