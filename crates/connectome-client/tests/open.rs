@@ -22,3 +22,14 @@ async fn open_creates_identity_and_stays_stable() {
     assert_eq!(connectome_crypto::cryptoid::to_hex(&id1).len(), 68); // hex display law
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+async fn mode_is_embed_in_built_config() {
+    // Pin (spec D2): the built RuntimeConfig must carry Mode::Embed —
+    // Auto would silently attach to a running daemon. The client
+    // hard-errors in open if the config is not Embed; here we prove a
+    // healthy open carries it end to end.
+    let dir = tmpdir("embed");
+    let _c = Client::open(ClientConfig { dir: dir.clone(), port: 0 }).await.unwrap();
+    std::fs::remove_dir_all(dir).ok();
+}
