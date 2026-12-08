@@ -32,6 +32,56 @@
 
 ---
 
+### Task 0: Identity-file extension `.seed` → `.key` (workspace-wide, D4)
+
+**Files:**
+- Modify: `crates/connectome-node/src/profile.rs` (the two `format!("{name}.seed")` sites and their doc comments)
+- Modify: `crates/connectomed/src/build.rs:39` (existence check `{name}.seed` → `{name}.key`)
+- Modify: `crates/connectome-node/tests/node_profiles.rs:33` (`leaky.seed` → `leaky.key`), `crates/connectomed/src/main.rs` if it names `.seed` anywhere else (grep in step 3). `connectome-crypto` tests (`gost_keys.rs`, `seedfile_pkcs8.rs`) pass full paths to `seedfile` and are name-agnostic — leave them; `seedfile_pkcs8.rs`'s `legacy.seed` is deliberately a legacy-name fixture.
+- Test: `crates/connectome-node/tests/node_profiles.rs` (existing permission pin must stay green under the new name)
+
+**Interfaces:**
+- Consumes: nothing new.
+- Produces: `Profile::load`/`create` operate on `{dir}/{name}.key`; `seedfile` itself is name-agnostic (callers pass full paths). Later tasks (2, 5, 7) rely on `{dir}/default.key`.
+
+- [ ] **Step 1: Write the failing test** — add to `crates/connectome-node/tests/node_profiles.rs`:
+
+```rust
+#[test]
+fn profile_uses_key_extension() {
+    let dir = tmpdir("keyext");
+    let p = Profile::create("k", &dir).unwrap();
+    assert!(dir.join("k.key").exists(), "identity file must be k.key");
+    assert!(!dir.join("k.seed").exists(), "no .seed file may appear");
+    let p2 = Profile::load("k", &dir).unwrap();
+    assert_eq!(p.crypto_id(), p2.crypto_id());
+    std::fs::remove_dir_all(&dir).ok();
+}
+```
+
+(`tmpdir` already exists in that file's helpers; reuse its exact spelling.)
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `cargo nextest run -p connectome-node profile_uses_key_extension`
+Expected: FAIL — `k.key` does not exist (file created as `k.seed`)
+
+- [ ] **Step 3: Implement** — replace both `format!("{name}.seed")` in `profile.rs` with `format!("{name}.key")`, update the doc comments ("seed file" → "identity file", `.seed` → `.key`), update `connectomed/src/build.rs:39` to `{name}.key`, and rename `leaky.seed` → `leaky.key` in `node_profiles.rs` (same bytes, same 0600 assertion — the pin's teeth are unchanged).
+
+- [ ] **Step 4: Run tests**
+
+Run: `cargo test -p connectome-node -p connectomed && cargo clippy --all-targets -- -D warnings`
+Expected: PASS
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add crates/connectome-node crates/connectomed
+git commit -m "feat(node,daemon): identity file extension .key (owner ruling D4)"
+```
+
+---
+
 ### Task 1: Move `RuntimePeers` into `connectome-node`
 
 **Files:**
@@ -70,7 +120,7 @@ git commit -m "refactor(node): move RuntimePeers adapter from connectomed into c
 - Test: `crates/connectome-client/tests/open.rs`
 
 **Interfaces:**
-- Consumes: `connectome_crypto::seedfile::{generate_at(path) -> io::Result<CompositeSecretKey>, load_from(path) -> io::Result<CompositeSecretKey>}`; `connectome_node::profile::Profile` — struct with public fields `{ name: String, secret: CompositeSecretKey, cache: Mutex<DiscoveryCache> }` (assembled directly; its `load`/`create` hardcode `.seed` and are bypassed — spec D4); `Profile::crypto_id(&self) -> HashCite`. `DiscoveryCache::default()` via `std::sync::Mutex`.
+- Consumes: `connectome_node::profile::Profile::{load(name, dir) -> io::Result<Profile>, create(name, dir) -> io::Result<Profile>, crypto_id(&self) -> HashCite}` — operating on `{dir}/{name}.key` after Task 0 (spec D4).
 - Produces:
   - `pub struct ClientConfig { pub dir: PathBuf, pub port: u16 }` with `Default` (`dir: PathBuf::new()`, `port: 0`).
   - `pub struct Client { /* private */ }`
@@ -139,7 +189,7 @@ tokio = { version = "1", features = ["full"] }
 `src/error.rs` — the `OpenError` enum exactly as in **Interfaces** (no `Stopped` construction site yet; the variant exists for Tasks 3–4).
 
 `src/client.rs` — `Client::open` does, in order (spec §5 steps 1–2; steps 3–5 land in Task 3):
-1. Identity path is `dir.join("default.key")` (D4). If absent: `seedfile::generate_at(path)` → assemble `Profile { name: "default".into(), secret, cache: Mutex::new(DiscoveryCache::default()) }`. If present: `seedfile::load_from(path)` → same assembly. Map any error to `OpenError::Seed`. **No `generate_at` fallback after a failed `load_from`** — the absence check happens once, before, so a corrupt file cannot trigger regeneration.
+1. Identity path is `dir.join("default.key")` (D4, guaranteed by Task 0). If absent: `Profile::create("default", &config.dir)`. If present: `Profile::load("default", &config.dir)`. Map any error to `OpenError::Seed`. **No `create` fallback after a failed `load`** — the absence check happens once, before, so a corrupt file cannot trigger regeneration.
 2. `ProfileRuntime::bind(profile, config.port)` — map to `OpenError::Bind`.
 3. Store `Arc<ProfileRuntime>` inside `Client` (private field `rt`, plus `crypto_id` accessor delegating to `rt.crypto_id()`).
 
@@ -552,7 +602,7 @@ Expected: PASS on the pristine copy first.
 
 - [ ] **Step 2: Mutation 1 — permission check.** In `connectome-crypto/src/seedfile.rs` `load_from_tier_lenient`, delete the `if mode & 0o077 != 0` block body (make it pass-through). Run `strict_permissions_refused`. Expected: **FAIL**. Revert.
 
-- [ ] **Step 3: Mutation 2 — regeneration guard.** In `connectome-client/src/client.rs` `open`, replace the absent-then-load logic with unconditional `seedfile::generate_at` on load failure (`seedfile::load_from(..).or_else(|_| seedfile::generate_at(..))` then assemble). Run `no_regeneration_on_corrupt`. Expected: **FAIL** (file bytes change). Revert.
+- [ ] **Step 3: Mutation 2 — regeneration guard.** In `connectome-client/src/client.rs` `open`, replace the absent-then-load logic with unconditional `Profile::create` on load failure (`Profile::load(..).or_else(|_| Profile::create(..))`). Run `no_regeneration_on_corrupt`. Expected: **FAIL** (file bytes change). Revert.
 
 - [ ] **Step 4: Mutation 3 — mode pin.** In `connectome-client/src/client.rs` `open`, change `cfg.mode = Mode::Embed;` to `cfg.mode = Mode::Auto;` and weaken the `debug_assert` to always-true. Run `mode_is_embed_in_built_config` — note: with `Auto` the built config may still work embed-side if no daemon answers, so the pin's teeth come from the assert; confirm the test fails **because the assert fires** (panic in output), not by accident. If a daemon-free machine makes Auto pass the smoke, strengthen the assert in `open` to a hard error return (`OpenError::Runtime(BuildError::Malformed("client must run Mode::Embed".into())))` when `cfg.mode != Mode::Embed` — a release-mode-proof guard — and re-run. Expected: **FAIL**. Revert.
 
@@ -593,7 +643,7 @@ git commit -m "docs(client): mutation proofs for the three pins (perm, no-regen,
 
 - [ ] **Step 2: STATUS row** — under "Done after plan 7":
 
-`| connectome-client v1 (embedded library) | <date> | spec 2026-12-06, Q1 message API + Q3/D4 identity file `default.key` decided 2026-12-08; RuntimePeers moved to node; pins mutation-proven (Task 7) |`
+`| connectome-client v1 (embedded library) | <date> | spec 2026-12-06, Q1 message API + Q3/D4 `.key` identity file workspace-wide decided 2026-12-08; RuntimePeers moved to node; pins mutation-proven (Task 7) |`
 
 - [ ] **Step 3: Final gates**
 
