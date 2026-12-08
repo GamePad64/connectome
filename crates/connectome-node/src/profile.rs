@@ -1,5 +1,5 @@
 //! A profile = a trust domain (spec §6.1): one composite identity, one
-//! seed file (0600), one crypto-ID. Applications hold no identity of
+//! identity file (0600), one crypto-ID. Applications hold no identity of
 //! their own; the user creates profiles (work / family / personal).
 
 use connectome_crypto::cryptoid::crypto_id;
@@ -19,10 +19,10 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Load a profile from `{dir}/{name}.seed`. The seed file's 0600 rule
-    /// is enforced by seedfile::load_from (Review Focus 5).
+    /// Load a profile from `{dir}/{name}.key`. The identity file's 0600
+    /// rule is enforced by seedfile::load_from (Review Focus 5).
     pub fn load(name: &str, dir: &std::path::Path) -> std::io::Result<Self> {
-        let secret = seedfile::load_from(&dir.join(format!("{name}.seed")))?;
+        let secret = seedfile::load_from(&dir.join(format!("{name}.key")))?;
         Ok(Self {
             name: name.to_string(),
             secret,
@@ -30,9 +30,9 @@ impl Profile {
         })
     }
 
-    /// Generate a fresh identity and write its seed (create_new, 0600).
+    /// Generate a fresh identity and write its identity file (create_new, 0600).
     pub fn create(name: &str, dir: &std::path::Path) -> std::io::Result<Self> {
-        let secret = seedfile::generate_at(&dir.join(format!("{name}.seed")))?;
+        let secret = seedfile::generate_at(&dir.join(format!("{name}.key")))?;
         Ok(Self {
             name: name.to_string(),
             secret,

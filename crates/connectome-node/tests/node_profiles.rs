@@ -25,14 +25,25 @@ fn create_then_load_profile_roundtrip() {
 
 #[cfg(unix)]
 #[test]
-fn world_readable_seed_refuses_to_boot() {
+fn world_readable_identity_refuses_to_boot() {
     // Review Focus 5: a 0644 seed must not boot a profile.
     use std::os::unix::fs::PermissionsExt;
     let dir = tmpdir("perm");
     let _ = Profile::create("leaky", &dir).unwrap();
-    let seed = dir.join("leaky.seed");
+    let seed = dir.join("leaky.key");
     std::fs::set_permissions(&seed, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(Profile::load("leaky", &dir).is_err(), "0644 seed refused");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn profile_uses_key_extension() {
+    let dir = tmpdir("keyext");
+    let p = Profile::create("k", &dir).unwrap();
+    assert!(dir.join("k.key").exists(), "identity file must be k.key");
+    assert!(!dir.join("k.seed").exists(), "no .seed file may appear");
+    let p2 = Profile::load("k", &dir).unwrap();
+    assert_eq!(p.crypto_id(), p2.crypto_id());
     std::fs::remove_dir_all(&dir).ok();
 }
 

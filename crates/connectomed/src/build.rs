@@ -36,8 +36,8 @@ pub fn build_discovery(
     let mut profiles = Vec::new();
     let mut names = Vec::new();
     for name in cfg.profiles.keys() {
-        let seed = dir.join(format!("{name}.seed"));
-        if !seed.exists() {
+        let idfile = dir.join(format!("{name}.key"));
+        if !idfile.exists() {
             connectome_node::profile::Profile::create(name, dir)
                 .map_err(|e| format!("create profile {name}: {e:?}"))?;
         }
