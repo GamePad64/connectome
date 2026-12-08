@@ -15,3 +15,7 @@ connectome-runtime = { path = "../connectome-runtime" }
 connectome-session = { path = "../connectome-session" }
 connectome-relay = { path = "../connectome-relay" }
 tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+rand_core = "0.10"
+getrandom = { version = "0.4", features = ["sys_rng"] }

@@ -13,10 +13,14 @@ use connectome_node::events::Bus;
 use connectome_node::peers::RuntimePeers;
 use connectome_node::profile::Profile;
 use connectome_runtime::config::{Mode, RuntimeConfig};
+use connectome_discovery::announce::Announce;
+use connectome_node::dial::{DialError, DialOutcome};
 use connectome_runtime::runtime::{Handle, Runtime};
+use crate::peer::Peer;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc::{self, UnboundedReceiver};
+use tokio::sync::oneshot;
 
 /// Where the client keeps its identity and discovery cache.
 pub struct ClientConfig {
@@ -37,8 +41,6 @@ impl Default for ClientConfig {
 }
 
 /// A request to the owning gossip task (`GossipHandle` is `&mut`).
-/// Variants are constructed by the Task 4 public methods.
-#[expect(dead_code, reason = "Task 4 wires publish/subscribe to these")]
 enum GossipReq {
     Publish {
         topic: TopicId,
@@ -47,18 +49,11 @@ enum GossipReq {
     },
     Subscribe {
         topic: TopicId,
-        reply: oneshot::Sender<
-            Result<tokio::sync::mpsc::UnboundedReceiver<connectome_gossip::event::Event>, ()>,
-        >,
+        reply: oneshot::Sender<Result<UnboundedReceiver<connectome_gossip::event::Event>, ()>>,
     },
 }
 
-/// Not `Clone`; `shutdown` consumes it. The `runtime`/`bus`/`gossip_*`
-/// fields are read by the Task 4 surface and `shutdown`.
-#[expect(
-    dead_code,
-    reason = "Task 4 wires the public surface to these fields"
-)]
+/// Not `Clone`; `shutdown` consumes it.
 pub struct Client {
     rt: Arc<ProfileRuntime>,
     runtime: Runtime,
@@ -67,6 +62,7 @@ pub struct Client {
     bus: Arc<Bus>,
     gossip_tx: mpsc::UnboundedSender<GossipReq>,
     gossip_task: tokio::task::JoinHandle<()>,
+    secret: Arc<connectome_crypto::signature::CompositeSecretKey>,
 }
 
 impl Client {
@@ -121,8 +117,10 @@ impl Client {
         // subscribe requests arrive over the queue.
         let (gossip_tx, mut gossip_rx) = mpsc::unbounded_channel::<GossipReq>();
         let secret = Arc::new(rt.profile.secret.clone());
+        let secret_task = Arc::clone(&secret);
         let rt_gossip = Arc::clone(&rt);
         let gossip_task = tokio::spawn(async move {
+            let secret = secret_task;
             let mut gossip = GossipHandle::new(
                 Box::new(RuntimePeers(rt_gossip)),
                 GossipConfig::default(),
@@ -160,11 +158,73 @@ impl Client {
             bus,
             gossip_tx,
             gossip_task,
+            secret,
         })
     }
 
     /// This application's network identity.
     pub fn crypto_id(&self) -> HashCite {
         self.rt.crypto_id()
+    }
+
+    /// Queue one signed event on the topic; delivery happens on a
+    /// later flush (spec §6). Does not wait for peers.
+    pub async fn publish(&self, topic: &str, payload: &[u8]) -> Result<(), OpenError> {
+        let topic = TopicId::from_description(topic, 1);
+        let (tx, rx) = oneshot::channel();
+        self.gossip_tx
+            .send(GossipReq::Publish { topic, payload: payload.to_vec(), reply: tx })
+            .map_err(|_| OpenError::Stopped)?;
+        rx.await.map_err(|_| OpenError::Stopped)?
+    }
+
+    /// Receive events that arrive after this call returns (spec §6:
+    /// no replay).
+    pub async fn subscribe(
+        &self,
+        topic: &str,
+    ) -> Result<crate::client::Subscription, OpenError> {
+        let topic = TopicId::from_description(topic, 1);
+        let (tx, rx) = oneshot::channel();
+        self.gossip_tx
+            .send(GossipReq::Subscribe { topic, reply: tx })
+            .map_err(|_| OpenError::Stopped)?;
+        let inner = rx.await.map_err(|_| OpenError::Stopped)?;
+        inner.map(Subscription).map_err(|_| OpenError::Stopped)
+    }
+
+    /// Cached announces for `id`, expired ones filtered (Source is
+    /// dropped to keep the surface small, spec §4).
+    pub async fn lookup(&self, id: &HashCite) -> Result<Vec<Announce>, OpenError> {
+        let now = connectome_node::runtime::now_secs();
+        let found = self.handle.lookup(id, now).await.map_err(|_| OpenError::Stopped)?;
+        Ok(found.into_iter().map(|(a, _)| a).collect())
+    }
+
+    /// One dial attempt (spec §4: the application owns retry policy).
+    /// Direct sessions and relayed pipes both surface as `Peer`.
+    pub async fn dial(&self, id: &HashCite) -> Result<Peer, DialError> {
+        match self.rt.dial(id, &self.bus).await? {
+            DialOutcome::Direct(h) => Ok(Peer::direct(*h)),
+            DialOutcome::Relayed(p) => Ok(Peer::relayed(*p)),
+        }
+    }
+
+    /// Stop the gossip task, stop the runtime (persists the cache),
+    /// consume the client.
+    pub async fn shutdown(self) {
+        drop(self.gossip_tx); // sender close ends the gossip loop
+        let _ = self.gossip_task.await;
+        self.runtime.stop().await;
+    }
+}
+
+/// A subscription's event stream (spec §6: at-least-once with dedup).
+pub struct Subscription(UnboundedReceiver<connectome_gossip::event::Event>);
+
+impl Subscription {
+    /// Next event, or `None` when the gossip task has ended.
+    pub async fn next(&mut self) -> Option<connectome_gossip::event::Event> {
+        self.0.recv().await
     }
 }

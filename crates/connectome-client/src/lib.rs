@@ -3,7 +3,9 @@
 //! enough — no daemon, no configuration.
 pub mod client;
 pub mod error;
-pub use client::{Client, ClientConfig};
+pub mod peer;
+pub use client::{Client, ClientConfig, Subscription};
+pub use peer::{Peer, RecvError, SendError, MAX_MESSAGE};
 pub use connectome_crypto::hashcite::HashCite;
 pub use connectome_node::dial::DialError;
 pub use error::OpenError;
