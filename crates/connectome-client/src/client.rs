@@ -53,15 +53,19 @@ enum GossipReq {
     },
 }
 
+/// Inboxes by encoded crypto-ID: senders live here; `dial` inserts
+/// its pair, the accept loops route frames through it.
+type InboxMap = std::collections::HashMap<Vec<u8>, mpsc::UnboundedSender<Vec<u8>>>;
+
 /// Not `Clone`; `shutdown` consumes it.
 pub struct Client {
     rt: Arc<ProfileRuntime>,
     runtime: Runtime,
-    #[allow(dead_code)] // used by lookup in Task 4
     handle: Handle,
     bus: Arc<Bus>,
     gossip_tx: mpsc::UnboundedSender<GossipReq>,
     gossip_task: tokio::task::JoinHandle<()>,
+    inboxes: Arc<std::sync::Mutex<InboxMap>>,
 }
 
 impl Client {
@@ -80,8 +84,12 @@ impl Client {
         let rt = Arc::new(ProfileRuntime::bind(profile, config.port).map_err(OpenError::Bind)?);
 
         // Inbound sessions are accepted (spec §5 step 3). Bus::new
-        // ignores its capacity: unbounded by law.
-        let bus = Arc::new(Bus::new(4));
+        // ignores its capacity: unbounded by law. The inbox spawner's
+        // subscription is taken before the Bus is shared (subscribe
+        // needs &mut).
+        let mut bus_plain = Bus::new(4);
+        let inbox_bus_rx = bus_plain.subscribe();
+        let bus = Arc::new(bus_plain);
         rt.spawn_accept_loop(&bus);
 
         let mut cfg = RuntimeConfig::with_defaults();
@@ -111,11 +119,99 @@ impl Client {
 
         let (runtime, handle) = Runtime::build(cfg, Arc::clone(&rt)).map_err(OpenError::Runtime)?;
 
-        // One gossip task owns the handle (`GossipHandle` is `&mut`):
-        // 500 ms ingest cadence, same as connectomed; publish and
-        // subscribe requests arrive over the queue.
-        let (gossip_tx, mut gossip_rx) = mpsc::unbounded_channel::<GossipReq>();
+        // Per-session inbox accept loops, PeerUp-driven: one task per
+        // session reads inbound framed messages and routes them to the
+        // session's inbox (map key = encoded crypto-ID; `dial` inserts
+        // its inbox before dialing, so PeerUp always finds it).
+        let inboxes: Arc<std::sync::Mutex<InboxMap>> =
+            Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        // Inbound gossip events, demuxed by the accept loop, consumed
+        // by the gossip task's ingest path.
+        let (gossip_in_tx, mut gossip_in_rx) =
+            mpsc::unbounded_channel::<connectome_gossip::event::Event>();
+        {
+            let inboxes_loop = Arc::clone(&inboxes);
+            let rt_loop = Arc::clone(&rt);
+            let mut bus_rx = inbox_bus_rx;
+            tokio::spawn(async move {
+                while let Some(connectome_node::events::NodeEvent::PeerUp(peer_id)) =
+                    bus_rx.recv().await
+                {
+                    let mut key = [0u8; 66];
+                    let n = peer_id.encode(&mut key).expect("cite");
+                    let key = key[..n].to_vec();
+                    if !inboxes_loop.lock().expect("inboxes").contains_key(&key) {
+                        // Responder-side session (inbound connection):
+                        // no Peer holds this inbox yet; frames land in
+                        // a dropped receiver and are discarded until a
+                        // future plan adds inbound Peer handles (spec
+                        // §10: v1 promises inbound over direct
+                        // sessions only).
+                        let (inbox_tx, _drop_rx) = mpsc::unbounded_channel();
+                        inboxes_loop
+                            .lock()
+                            .expect("inboxes")
+                            .insert(key.clone(), inbox_tx);
+                    }
+                    // The framed-read loop for this session.
+                    let rt = Arc::clone(&rt_loop);
+                    let inboxes = Arc::clone(&inboxes_loop);
+                    let gossip_in_tx = gossip_in_tx.clone();
+                    let session_key = key.clone();
+                    tokio::spawn(async move {
+                        let Some((cite, _)) = HashCite::decode(&session_key).ok() else {
+                            return;
+                        };
+                        loop {
+                            let Some(handle) = rt.session_get(&cite) else {
+                                break; // session gone
+                            };
+                            let conn = handle.connection().clone();
+                            let Ok((_tx, mut rx)) = conn.accept_bi().await else {
+                                break; // session down
+                            };
+                            let mut len = [0u8; 4];
+                            if rx.read_exact(&mut len).await.is_err() {
+                                continue;
+                            }
+                            let n = u32::from_be_bytes(len) as usize;
+                            if !(1..=(256 * 1024 + 1)).contains(&n) {
+                                continue;
+                            }
+                            let mut frame = vec![0u8; n];
+                            if rx.read_exact(&mut frame).await.is_err() {
+                                continue;
+                            }
+                                                                                    // Demux by stream tag (spec §7 seam).
+                            let (tag, body) = frame.split_first().expect("n >= 1");
+                            match *tag {
+                                crate::peer::PEER_MSG => {
+                                    if let Some(inbox_tx) =
+                                        inboxes.lock().expect("inboxes").get(&session_key)
+                                    {
+                                        let _ = inbox_tx.send(body.to_vec());
+                                    }
+                                }
+                                connectome_gossip::GOSSIP_EVENT => {
+                                    match connectome_gossip::event::decode(body) {
+                                        Ok(event) => {
+                                            let _ = gossip_in_tx.send(event);
+                                        }
+                                        Err(e) => {
+                                            eprintln!("client: bad gossip event: {e:?}");
+                                        }
+                                    }
+                                }
+                                _ => {} // unknown tag: drop, no refusal in v1
+                            }
+                        }
+                    });
+                }
+            });
+        }
+
         let secret = Arc::new(rt.profile.secret.clone());
+        let (gossip_tx, mut gossip_rx) = mpsc::unbounded_channel::<GossipReq>();
         let rt_gossip = Arc::clone(&rt);
         let gossip_task = tokio::spawn(async move {
             let mut gossip = GossipHandle::new(
@@ -126,11 +222,15 @@ impl Client {
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
-                        // Ingest cycle: one framed read per live peer.
-                        let peers = gossip.peers_snapshot();
-                        for peer in peers {
-                            let _ = gossip.ingest_from(&peer).await;
-                        }
+                        // Flush the outgoing queue — publish queues,
+                        // the tick drains. Inbound frames arrive via
+                        // the accept loop's demux (gossip_in_rx), not
+                        // from this tick: one accept_bi consumer only.
+                        gossip.flush_outgoing().await;
+                    }
+                    ev = gossip_in_rx.recv() => {
+                        let Some(event) = ev else { break };
+                        gossip.ingest_event(event, None);
                     }
                     req = gossip_rx.recv() => {
                         let Some(req) = req else { break }; // sender dropped: stop
@@ -155,6 +255,7 @@ impl Client {
             bus,
             gossip_tx,
             gossip_task,
+            inboxes,
         })
     }
 
@@ -200,10 +301,75 @@ impl Client {
     /// One dial attempt (spec §4: the application owns retry policy).
     /// Direct sessions and relayed pipes both surface as `Peer`.
     pub async fn dial(&self, id: &HashCite) -> Result<Peer, DialError> {
+        // Pre-insert this session's inbox so the PeerUp-driven accept
+        // loop (spawned by the responder's client) can route inbound
+        // frames even before dial returns.
+        let (inbox_tx, inbox_rx) = mpsc::unbounded_channel();
+        let mut key = [0u8; 66];
+        let n = id.encode(&mut key).expect("cite");
+        self.inboxes
+            .lock()
+            .expect("inboxes")
+            .insert(key[..n].to_vec(), inbox_tx);
         match self.rt.dial(id, &self.bus).await? {
-            DialOutcome::Direct(h) => Ok(Peer::direct(h)),
-            DialOutcome::Relayed(p) => Ok(Peer::relayed(p)),
+            DialOutcome::Direct(h) => Ok(Peer::direct(h, inbox_rx)),
+            DialOutcome::Relayed(p) => {
+                self.inboxes.lock().expect("inboxes").remove(&key[..n].to_vec());
+                Ok(Peer::relayed(p))
+            }
         }
+    }
+
+    /// Local listen address with the loopback host mapped in (server
+    /// binds 0.0.0.0; dial targets a concrete address).
+    #[doc(hidden)]
+    pub fn local_addr(&self) -> std::net::SocketAddr {
+        let la = self.rt.local_addr().expect("bound endpoint");
+        std::net::SocketAddr::from(([127, 0, 0, 1], la.port()))
+    }
+
+    /// Test-only (spec §9 loopback): insert an already-signed announce
+    /// into the discovery cache — the same seeding
+    /// `connectome-node/tests/dial.rs` does. Not a public-API promise.
+    #[doc(hidden)]
+    pub fn seed_cache(
+        &self,
+        a: Announce,
+        s: connectome_discovery::Source,
+        now: u64,
+    ) -> Result<(), connectome_discovery::cache::CacheError> {
+        self.rt
+            .profile
+            .cache
+            .lock()
+            .expect("cache")
+            .insert(a, s, now)
+    }
+
+    /// Test-only (spec §9 loopback): the client's own signed announce
+    /// naming `addr`, built and signed like the publisher's round but
+    /// without touching the cache.
+    #[doc(hidden)]
+    pub fn signed_self_announce(&self, addr: std::net::SocketAddr) -> Announce {
+        let id = self.crypto_id();
+        let mut a = Announce {
+            crypto_id: id.clone(),
+            cert_hash: id,
+            addresses: vec![addr],
+            relays: vec![],
+            roles: Roles::client(),
+            signed_at: connectome_node::runtime::now_secs(),
+            ttl_secs: 3600,
+            realms: vec![],
+            sig: connectome_discovery::announce::empty_sig(),
+            pubkey_family: 0,
+            pubkey_bytes: {
+                let pk = self.rt.profile.secret.public();
+                pk.ed.iter().copied().chain(pk.mldsa.iter().copied()).collect()
+            },
+        };
+        a.sign(&self.rt.profile.secret);
+        a
     }
 
     /// Stop the gossip task, stop the runtime (persists the cache),

@@ -14,6 +14,7 @@ connectome-node = { path = "../connectome-node" }
 connectome-runtime = { path = "../connectome-runtime" }
 connectome-session = { path = "../connectome-session" }
 connectome-relay = { path = "../connectome-relay" }
+quinn = { workspace = true, default-features = false, features = ["log", "runtime-tokio", "rustls-aws-lc-rs"] }
 tokio = { version = "1", features = ["full"] }
 
 [dev-dependencies]
