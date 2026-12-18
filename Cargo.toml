@@ -17,7 +17,10 @@ data-encoding = { version = "2", default-features = false }
 zeroize = { version = "1", features = ["derive"] }
 proptest = "1"
 getrandom = { version = "0.4", features = ["sys_rng"] }
-quinn = "0.11"
+# Default quinn features enable BOTH rustls backends (ring + aws-lc-rs);
+# keep only this workspace's backend so consumers do not inherit a second one
+# (rustls cannot auto-select a CryptoProvider when two are compiled in).
+quinn = { version = "0.11", default-features = false, features = ["log", "runtime-tokio", "rustls-aws-lc-rs"] }
 rustls = { version = "0.23", features = ["aws-lc-rs"] }
 tokio = { version = "1", features = ["full"] }
 dcbor = "0.25"
