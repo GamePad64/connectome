@@ -9,7 +9,7 @@ rust-version.workspace = true
 default = ["e2e"]
 gost = ["connectome-crypto/gost"]
 # E2E (relayed-session handshake); MCU-grade builds strip this.
-e2e = ["dep:ml-kem", "dep:x25519-dalek", "dep:chacha20poly1305", "dep:hkdf", "dep:sha2", "dep:getrandom", "dep:rand_core06"]
+e2e = ["dep:ml-kem", "dep:x25519-dalek", "dep:hkdf", "dep:sha2", "dep:getrandom", "dep:rand_core06"]
 
 [dependencies]
 connectome-crypto = { path = "../connectome-crypto" }
@@ -23,7 +23,6 @@ tokio.workspace = true
 # loopback_pair() lives in the lib so every later test shares it).
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # X.509 parse for embedded_key(): SPKI + custom extension extraction.
-x509-cert = "0.3.0-rc.4"
 rand_core.workspace = true
 getrandom = { workspace = true, optional = true }
 # ml-kem 0.2 resolves rand_core 0.6 (CryptoRngCore there); alias for the
@@ -33,7 +32,6 @@ time = { version = "0.3.55", features = ["std"] }
 # e2e (relayed-session E2E handshake) — gated behind the e2e feature so
 # MCU-grade builds never carry the KEM.
 x25519-dalek = { version = "3.0.0", optional = true, features = ["static_secrets"] }
-chacha20poly1305 = { version = "0.11.0", optional = true }
 hkdf = { version = "0.13.0", optional = true }
 sha2 = { workspace = true, optional = true }
 

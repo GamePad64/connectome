@@ -10,15 +10,13 @@ gost = ["connectome-crypto/gost"]
 
 [dependencies]
 connectome-crypto = { path = "../connectome-crypto" }
-connectome-frame = { path = "../connectome-frame" }
-connectome-session = { path = "../connectome-session" }
 dcbor.workspace = true
 mdns-sd = "0.21.6"
 sha2.workspace = true
 data-encoding = { version = "2", default-features = false }
-tokio.workspace = true
 
 [dev-dependencies]
+tokio.workspace = true
 getrandom.workspace = true
 rand_core.workspace = true
 data-encoding = { workspace = true, features = ["alloc"] }
