@@ -1,0 +1,19 @@
+# Configuration for `prek` (https://prek.j178.dev).
+
+[[repos]]
+repo = "builtin"
+hooks = [
+    { id = "trailing-whitespace" },
+    { id = "end-of-file-fixer" },
+    { id = "check-added-large-files" },
+]
+
+# cargo-deny as a local hook: prek's remote `language: rust` hook compiles
+# cargo-deny from source on every fresh clone (minutes) and fails in the
+# sandboxed env (libLLVM.so not found); the installed binary is the same
+# version. `language = "system"` runs it straight from PATH.
+[[repos]]
+repo = "local"
+hooks = [
+    { id = "cargo-deny", name = "check Cargo dependencies", entry = "cargo-deny check", language = "system", files = "Cargo\\.(toml|lock)", pass_filenames = false },
+]

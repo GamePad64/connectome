@@ -13,7 +13,6 @@ e2e = ["connectome-session/e2e"]
 connectome-crypto = { path = "../connectome-crypto" }
 connectome-frame = { path = "../connectome-frame" }
 connectome-session = { path = "../connectome-session" }
-connectome-discovery = { path = "../connectome-discovery" }
 dcbor.workspace = true
 tokio.workspace = true
 quinn.workspace = true
